@@ -14,10 +14,13 @@ import {
  * For each active record we walk the pair's real klines from
  * data-api.binance.vision (the same public market-data domain the
  * engines already use) in time order. The interval follows the engine:
- * 1H for standard/on-chain, 5m for scalping (whose ±1% TP1 and -0.7%
+ * 1H for standard/on-chain/gold, 5m for scalping (whose ±1% TP1 and -0.7%
  * stop live and die inside a single hour - a 1H walk would see both
  * levels inside one candle and the SL-wins-tie rule would wrongly mark
- * most scalping signals LOSS). The first touch decides:
+ * most scalping signals LOSS). Gold resolves on PAXGUSDT klines: the
+ * gold display pair 'XAU/USD (PAXG)' is not a Binance symbol, so the
+ * resolver maps gold records to PAXGUSDT (see resolveActiveSignals).
+ * Gold expiry is 72h (the signal carries its own expiresAt).
  *   SL touched first  -> LOSS   (status STOPPED)
  *   TP3 touched first -> WIN    (status COMPLETED)
  *   TP1/TP2 touches are recorded as milestones either way.
@@ -213,11 +216,13 @@ export async function resolveActiveSignals(
     if (actives.length === 0) return summary;
 
     // Group by (symbol, interval): scalping resolves on 5m klines, the
-    // other engines on 1H. One fetch per group.
+    // other engines on 1H. One fetch per group. Gold's display pair
+    // 'XAU/USD (PAXG)' is not a Binance symbol - gold prices ARE
+    // PAXG/USDT, so gold records resolve on PAXGUSDT klines.
     const bySymbolInterval = new Map<string, { symbol: string; interval: '1h' | '5m'; records: HistoryRecord[] }>();
     for (const rec of actives) {
         const interval: '1h' | '5m' = rec.engine === 'scalping' ? '5m' : '1h';
-        const symbol = pairToSymbol(rec.pair);
+        const symbol = rec.engine === 'gold' ? 'PAXGUSDT' : pairToSymbol(rec.pair);
         const key = `${symbol}|${interval}`;
         const group = bySymbolInterval.get(key) ?? { symbol, interval, records: [] };
         group.records.push(rec);

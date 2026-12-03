@@ -250,6 +250,11 @@ export interface Signal {
   // scalping-engine signals; the completed pages filter on it).
   isScalping?: boolean;
 
+  // Signal source marker for the gold engine (set by the gold
+  // generator and by the server history recorder; the Gold page
+  // filters its history on it).
+  isGold?: boolean;
+
   // ============================================
   // PREDICTIVE AI FIELDS
   // ============================================

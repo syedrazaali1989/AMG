@@ -21,9 +21,11 @@ import type { Signal } from '@/lib/signals/types';
  * Resolved history is capped at 200 entries (oldest pruned first).
  *
  * Identity: <ENGINE>:<PAIR>:<DIRECTION>:<first-seen bar ISO>.
- * The engine token is 'standard' for the standard engine and 'ONCHAIN'
- * for the on-chain engine - the completed pages filter on-chain records
+ * The engine token is 'standard' for the standard engine, 'ONCHAIN'
+ * for the on-chain engine, 'scalping' for old scalping, and 'gold'
+ * for the gold engine - the completed pages filter on-chain records
  * by an id starting with 'ONCHAIN' (or 'CORR' for the old local ids),
+ * and gold records by the `isGold` marker on the signal snapshot,
  * so the token doubles as the page filter. First-seen entry/SL/TP
  * levels are canonical: while an active record exists for the same
  * engine+pair+direction, later re-issues of the same setup are NOT
@@ -33,12 +35,13 @@ import type { Signal } from '@/lib/signals/types';
  * NO secret is ever stored here - records hold only public signal data.
  */
 
-export type HistoryEngine = 'standard' | 'onchain' | 'scalping';
+export type HistoryEngine = 'standard' | 'onchain' | 'scalping' | 'gold';
 
 /** Engine token used inside stable history ids (see above). */
 export function historyEngineToken(engine: HistoryEngine): string {
     if (engine === 'onchain') return 'ONCHAIN';
     if (engine === 'scalping') return 'scalping';
+    if (engine === 'gold') return 'gold';
     return 'standard';
 }
 

@@ -7,9 +7,9 @@ export const dynamic = 'force-dynamic';
  * GET /api/history
  *
  * Public read of the server-side signal history: every standard,
- * on-chain and scalping signal the engines issued, with its outcome,
- * recorded on the server (Upstash Redis) instead of the visitor's
- * browser localStorage.
+ * on-chain, scalping and gold signal the engines issued, with its
+ * outcome, recorded on the server (Upstash Redis) instead of the
+ * visitor's browser localStorage.
  *
  * Response: { configured, signals, activeCount, generatedAt }
  *  - signals: resolved records, newest first (max 100). Each record is
