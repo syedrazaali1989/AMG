@@ -10,9 +10,11 @@ interface SignalListProps {
     signals: Signal[];
     onSignalClick?: (signal: Signal) => void;
     onFilterChange?: (filters: { marketType: MarketType | 'ALL'; signalType: SignalType | 'ALL' }) => void;
-    // When true (dashboard), each crypto card shows its price chart with
-    // Entry / SL / TP levels, and the grid widens to 2 columns on large
-    // screens so the charts stay readable.
+    // When true (dashboard, on-chain, scalping, scalping-v2, gold), each
+    // card shows its price chart with Entry / SL / TP levels. The grid
+    // stays 1 column on small screens and 2 columns on lg (1024-1279px)
+    // so the charts stay readable, and widens to 3 columns from xl
+    // (1280px+) so wide Windows screens show 3 cards per row.
     showCharts?: boolean;
 }
 
@@ -101,7 +103,7 @@ export function SignalList({ signals, onSignalClick, onFilterChange, showCharts 
                 </div>
             ) : (
                 <div className={showCharts
-                    ? "grid grid-cols-1 lg:grid-cols-2 gap-4"
+                    ? "grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4"
                     : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"}>
                     <AnimatePresence mode="popLayout">
                         {filteredSignals.map((signal) => (
