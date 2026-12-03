@@ -134,10 +134,12 @@ function nodeColor(z: number): string {
     return FLAT_GREY;
 }
 
-/** Sphere diameter grows with |z-score|: ~62px base + ~9px per σ, capped ~108px. */
-function sphereSize(asset: FlowAsset): number {
-    if (asset.status !== 'ok' || asset.zScore === null) return 76;
-    return Math.min(62 + Math.abs(asset.zScore) * 9, 108);
+/** Sphere diameter grows with |z-score|: ~62px base + ~9px per σ, capped ~108px.
+ * `scale` shrinks spheres on narrow screens so the scatter map fits a
+ * phone without neighbours overlapping; labels stay full-size. */
+function sphereSize(asset: FlowAsset, scale = 1): number {
+    if (asset.status !== 'ok' || asset.zScore === null) return 76 * scale;
+    return Math.min(62 + Math.abs(asset.zScore) * 9, 108) * scale;
 }
 
 /**
@@ -193,14 +195,19 @@ function SphereFace({ asset, size }: { asset: FlowAsset; size: number }) {
     );
 }
 
-/** Label under a sphere: full asset name in white semibold, then "−3.6σ −9.45%" in the node's colour. */
-function NodeLabel({ asset }: { asset: FlowAsset }) {
+/** Label under a sphere: full asset name in white semibold, then "−3.6σ −9.45%" in the node's colour.
+ * `compact` (narrow screens) drops the name - the ticker inside the
+ * sphere already identifies the asset - so neighbouring labels never
+ * collide at phone width. */
+function NodeLabel({ asset, compact }: { asset: FlowAsset; compact?: boolean }) {
     if (asset.status !== 'ok' || asset.zScore === null || asset.changePct === null) {
         return (
             <div className="text-center">
-                <p className="whitespace-nowrap text-[12px] font-semibold text-white/60">
-                    {asset.name}
-                </p>
+                {!compact && (
+                    <p className="whitespace-nowrap text-[12px] font-semibold text-white/60">
+                        {asset.name}
+                    </p>
+                )}
                 <p className="mt-0.5 text-[10px] uppercase tracking-wider text-white/35">
                     unavailable
                 </p>
@@ -211,9 +218,11 @@ function NodeLabel({ asset }: { asset: FlowAsset }) {
     const color = nodeColor(asset.zScore);
     return (
         <div className="text-center">
-            <p className="whitespace-nowrap text-[12px] font-semibold leading-tight text-white">
-                {asset.name}
-            </p>
+            {!compact && (
+                <p className="whitespace-nowrap text-[12px] font-semibold leading-tight text-white">
+                    {asset.name}
+                </p>
+            )}
             <p
                 key={`${asset.zScore}|${asset.changePct}`}
                 className="flowmap-value mt-0.5 flex items-baseline justify-center gap-2 font-mono text-[11px] leading-tight"
@@ -226,10 +235,10 @@ function NodeLabel({ asset }: { asset: FlowAsset }) {
     );
 }
 
-function MapNode({ asset }: { asset: FlowAsset }) {
+function MapNode({ asset, scale = 1 }: { asset: FlowAsset; scale?: number }) {
     const pos = NODE_POSITIONS[asset.id];
     if (!pos) return null;
-    const size = sphereSize(asset);
+    const size = sphereSize(asset, scale);
     const zIndex = asset.status === 'ok' && asset.zScore !== null ? 10 + Math.round(Math.abs(asset.zScore)) : 10;
     return (
         <div
@@ -237,10 +246,39 @@ function MapNode({ asset }: { asset: FlowAsset }) {
             style={{ left: `${pos.x}%`, top: `${pos.y}%`, zIndex }}
             title={`${asset.name} · ${formatPrice(asset)} · ${asset.source}`}
         >
-            <div className="relative">
-                <SphereFace asset={asset} size={size} />
-                <div className="pointer-events-none absolute left-1/2 top-full mt-1.5 w-max -translate-x-1/2">
-                    <NodeLabel asset={asset} />
+            <SphereFace asset={asset} size={size} />
+        </div>
+    );
+}
+
+/**
+ * A node's label on its own layer, rendered after every sphere so
+ * labels always paint above neighbouring spheres (a low-z node's
+ * label used to hide behind a stronger neighbour's sphere).
+ * Position is identical to the label inside MapNode: directly under
+ * the sphere. Narrow screens: compact labels (z-line only), and
+ * labels of edge nodes anchor inward so they never clip at the
+ * panel edge.
+ */
+function MapNodeLabel({ asset, scale = 1 }: { asset: FlowAsset; scale?: number }) {
+    const pos = NODE_POSITIONS[asset.id];
+    if (!pos) return null;
+    const size = sphereSize(asset, scale);
+    const compact = scale < 0.8;
+    const labelAlign =
+        pos.x <= 12
+            ? 'pointer-events-none absolute left-0 top-full mt-1.5 w-max'
+            : pos.x >= 88
+              ? 'pointer-events-none absolute right-0 top-full mt-1.5 w-max'
+              : 'pointer-events-none absolute left-1/2 top-full mt-1.5 w-max -translate-x-1/2';
+    return (
+        <div
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+            style={{ left: `${pos.x}%`, top: `${pos.y}%`, zIndex: 30 }}
+        >
+            <div className="relative" style={{ width: size, height: size }}>
+                <div className={labelAlign}>
+                    <NodeLabel asset={asset} compact={compact} />
                 </div>
             </div>
         </div>
@@ -291,13 +329,13 @@ function FedFace({ fed, size = 96 }: { fed: FlowMapData['fed']; size?: number })
     );
 }
 
-function FedNode({ fed }: { fed: FlowMapData['fed'] }) {
+function FedNode({ fed, scale = 1 }: { fed: FlowMapData['fed']; scale?: number }) {
     return (
         <div
             className="absolute -translate-x-1/2 -translate-y-1/2"
             style={{ left: `${FED_POSITION.x}%`, top: `${FED_POSITION.y}%`, zIndex: 12 }}
         >
-            <FedFace fed={fed} />
+            <FedFace fed={fed} size={96 * scale} />
         </div>
     );
 }
@@ -320,6 +358,11 @@ interface FlowEdge {
  * when there is just one sink. Assets between -0.3 and +1.5 get no edges, the Fed
  * never has any, and with no sinks or no sources there are no edges
  * at all. Only assets placed on the map take part.
+ * Fallback: on ordinary days nothing reaches +1.5σ, which used to
+ * leave the map with no lines at all. Then the single strongest asset
+ * becomes the sink, as long as it is a genuine gainer (z >= +0.75) -
+ * the fan grammar below is unchanged, and on extreme days the +1.5σ
+ * rule still governs exactly as measured.
  */
 const SINK_Z = 1.5;
 const SOURCE_Z = -0.3;
@@ -328,7 +371,11 @@ function computeFlowEdges(assets: FlowAsset[]): FlowEdge[] {
     const live = assets.filter(
         a => a.status === 'ok' && a.zScore !== null && NODE_POSITIONS[a.id]
     ) as (FlowAsset & { zScore: number })[];
-    const sinks = live.filter(a => a.zScore >= SINK_Z);
+    let sinks = live.filter(a => a.zScore >= SINK_Z);
+    if (sinks.length === 0 && live.length > 0) {
+        const top = live.reduce((a, b) => (b.zScore > a.zScore ? b : a));
+        if (top.zScore >= 0.75) sinks = [top];
+    }
     const sources = live.filter(a => a.zScore <= SOURCE_Z);
     if (sinks.length === 0 || sources.length === 0) return [];
 
@@ -612,61 +659,6 @@ function MapEdges({ edges }: { edges: FlowEdge[] }) {
     );
 }
 
-/**
- * Mobile fallback (<481px): the same nodes in a tidy two-column
- * grid, with the desktop map's edges listed under it as compact text
- * arrows (strongest flow first, at most 4) - no particles here.
- */
-function MobileNodeGrid({ data, edges }: { data: FlowMapData; edges: FlowEdge[] }) {
-    const byGroup = (group: FlowAsset['group']) => data.assets.filter(a => a.group === group);
-    const Column = ({ title, assets }: { title: string; assets: FlowAsset[] }) => (
-        <div>
-            <p className={`mb-3 text-center ${LABEL_CLASS}`}>{title}</p>
-            <div className="flex flex-col items-center gap-5">
-                {assets.map(asset => (
-                    <div key={asset.id} className="flex flex-col items-center">
-                        <SphereFace asset={asset} size={Math.min(sphereSize(asset), 96)} />
-                        <div className="mt-2">
-                            <NodeLabel asset={asset} />
-                        </div>
-                    </div>
-                ))}
-            </div>
-        </div>
-    );
-
-    const topFlows = [...edges]
-        .sort((a, b) => (b.to.zScore ?? 0) - (b.from.zScore ?? 0) - ((a.to.zScore ?? 0) - (a.from.zScore ?? 0)))
-        .slice(0, 4);
-
-    return (
-        <div className="p-4">
-            <div className="grid grid-cols-2 gap-4">
-                <Column title="Risk" assets={byGroup('risk')} />
-                <Column title="Safety" assets={byGroup('safety')} />
-            </div>
-            <div className="mt-5 flex justify-center">
-                <FedFace fed={data.fed} />
-            </div>
-            {topFlows.length > 0 && (
-                <div className="mt-5 space-y-1.5 text-center font-mono text-[11px] text-white/70">
-                    {topFlows.map(edge => (
-                        <p key={edge.key}>
-                            <span style={{ color: zColor(edge.from.zScore ?? 0) }}>
-                                {edge.from.name}
-                            </span>
-                            {' → '}
-                            <span style={{ color: zColor(edge.to.zScore ?? 0) }}>
-                                {edge.to.name}
-                            </span>
-                        </p>
-                    ))}
-                </div>
-            )}
-        </div>
-    );
-}
-
 function FedCountdown({ date, label }: { date: string; label: string }) {
     const [now, setNow] = useState(() => Date.now());
 
@@ -857,6 +849,22 @@ function Ticker({ assets }: { assets: FlowAsset[] }) {
 
 export function FlowMapClient({ initialData }: { initialData: FlowMapData }) {
     const [data, setData] = useState(initialData);
+    const mapRef = useRef<HTMLDivElement>(null);
+    const [mapWidth, setMapWidth] = useState(0);
+
+    useEffect(() => {
+        const el = mapRef.current;
+        if (!el) return;
+        const update = () => setMapWidth(el.clientWidth);
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    // Spheres shrink on narrow screens so the scatter map fits a phone:
+    // full size from ~650px up, down to 0.55x on the narrowest phones.
+    const sphereScale = mapWidth === 0 ? 1 : Math.min(1, Math.max(0.55, mapWidth / 650));
 
     useEffect(() => {
         let cancelled = false;
@@ -960,13 +968,17 @@ export function FlowMapClient({ initialData }: { initialData: FlowMapData }) {
                         </p>
                     </div>
 
-                    {/* Desktop / tablet: his fixed scatter of spheres on a
-                        near-black field - faint concentric radar circles
-                        centred behind the Fed and a subtle dotted grid,
-                        both static decoration. Lines render behind the
-                        spheres; the dot streams ride above the lines. */}
+                    {/* His fixed scatter of spheres on a near-black field -
+                        faint concentric radar circles centred behind the
+                        Fed and a subtle dotted grid, both static
+                        decoration. Lines render behind the spheres; the
+                        dot streams ride above the lines. The same map on
+                        every screen: on phones the spheres shrink so
+                        neighbours never overlap, and the flow lines and
+                        moving dots stay visible. */}
                     <div
-                        className="relative hidden h-[580px] min-[481px]:block"
+                        ref={mapRef}
+                        className="relative h-[580px]"
                         style={{
                             backgroundImage:
                                 'radial-gradient(rgba(148,163,184,0.07) 1px, transparent 1.3px), repeating-radial-gradient(circle at 34% 53%, transparent 0px, transparent 87px, rgba(148,163,184,0.05) 87px, rgba(148,163,184,0.05) 88px)',
@@ -976,14 +988,12 @@ export function FlowMapClient({ initialData }: { initialData: FlowMapData }) {
                         <MapEdges edges={edges} />
                         <FlowDots edges={edges} />
                         {mapAssets.map(asset => (
-                            <MapNode key={asset.id} asset={asset} />
+                            <MapNode key={asset.id} asset={asset} scale={sphereScale} />
                         ))}
-                        <FedNode fed={data.fed} />
-                    </div>
-
-                    {/* Narrow screens: two-column node grid */}
-                    <div className="min-[481px]:hidden">
-                        <MobileNodeGrid data={data} edges={edges} />
+                        {mapAssets.map(asset => (
+                            <MapNodeLabel key={asset.id} asset={asset} scale={sphereScale} />
+                        ))}
+                        <FedNode fed={data.fed} scale={sphereScale} />
                     </div>
                 </div>
 
