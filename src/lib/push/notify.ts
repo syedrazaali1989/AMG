@@ -2,12 +2,10 @@ import * as webpush from 'web-push';
 import { generateStandardSignals } from '@/lib/signals/standardSignals';
 import { generateScalpingV2Signals, SCALPING_V2_PAIRS } from '@/lib/signals/scalpingV2';
 import { generateGoldSignals } from '@/lib/signals/goldSignals';
-import { ScalpingSignalGenerator } from '@/lib/signals/scalpingGenerator';
 import { OnChainSignalGenerator } from '@/lib/signals/onChainGenerator';
-import { MarketDataManager } from '@/lib/signals/marketData';
 import { TickKlineCache } from '@/lib/signals/klineCache';
 import type { Signal } from '@/lib/signals/types';
-import { SignalType, MarketType } from '@/lib/signals/types';
+import { SignalType } from '@/lib/signals/types';
 import {
     getPushRedis,
     getVapidPublicKey,
@@ -16,17 +14,23 @@ import {
     listSubscriptions,
     removeSubscription
 } from './store';
-import { resolveHistory, recordStandardSignals, type HistorySyncSummary } from '@/lib/history/sync';
+import { resolveHistory, recordStandardSignals, recordGoldSignals, type HistorySyncSummary } from '@/lib/history/sync';
 import { countActive, getHistoryRedis } from '@/lib/history/store';
 import type { ResolveSummary } from '@/lib/history/resolve';
 
 /**
  * New-signal watcher for Web Push notifications.
  *
- * checkAndNotify() evaluates all five engines through the SAME server
+ * checkAndNotify() evaluates all four engines through the SAME server
  * code paths the API routes use (imports, never HTTP self-calls), diffs
  * the result against the push:notified set in Redis, and sends a push
  * for every genuinely new signal to every stored subscription.
+ *
+ * Old Scalping was the fifth engine until 2026-12-01, when its signals
+ * were switched off (owner decision: backtested 90 days, 27,992
+ * trades, 11.3% win rate — did not perform). It is no longer evaluated
+ * here, no longer notified, and /api/scalping/signals returns an empty
+ * disabled payload. The other four engines are untouched.
  *
  * Signal identity is stable across evaluation passes:
  *   standard:    engine + pair + side + last closed 1H bar open time
@@ -36,12 +40,6 @@ import type { ResolveSummary } from '@/lib/history/resolve';
  *                engine's own deterministic signal id
  *   gold:        engine + pair + side + signal-bar time embedded in
  *                the engine's own deterministic signal id
- *   scalping:    engine + pair + side + FIRST-SEEN 5m bar. The
- *                generator re-fires a persistent setup on every new 5m
- *                bar, so the per-evaluation anchor alone would notify
- *                up to 48 times per 4h window; the watcher records the
- *                bar a setup FIRST appeared on (push:firstseen, TTL =
- *                the signal's 4h expiry) and the id uses that bar.
  *   onchain:     engine + pair + side + FIRST-SEEN 1H bar (same
  *                mechanism, TTL = the 48h expiry). The BTC leg is the
  *                standard core verbatim, so it is dropped when the
@@ -60,7 +58,6 @@ const OPPORTUNISTIC_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes
 /** First-seen anchors: push:firstseen:<engine>:<pair>:<direction> -> bar ISO. */
 const FIRSTSEEN_PREFIX = 'push:firstseen:';
 /** First-seen TTLs match the signal expiry of each engine. */
-const SCALPING_FIRSTSEEN_TTL_SEC = 4 * 60 * 60; // 4h
 const ONCHAIN_FIRSTSEEN_TTL_SEC = 48 * 60 * 60; // 48h
 
 /** Human-readable engine label for notification titles, e.g. "Standard Signal: BTC/USDT SHORT". */
@@ -68,7 +65,6 @@ const ENGINE_LABELS: Record<string, string> = {
     standard: 'Standard',
     'scalping-v2': 'Scalping V2',
     gold: 'Gold',
-    scalping: 'Scalping',
     onchain: 'On-Chain'
 };
 
@@ -93,7 +89,7 @@ export interface PushCandidate {
     signal?: Signal;
     anchorMs?: number;
     /**
-     * Engines whose setups re-fire every bar (scalping 5m, on-chain 1H)
+     * Engines whose setups re-fire every bar (on-chain 1H)
      * set this to the first-seen TTL in seconds. checkAndNotify()
      * rewrites such a candidate's id to its FIRST-SEEN bar before the
      * notified-set diff, so a persistent setup notifies exactly once
@@ -109,7 +105,7 @@ export interface CheckSummary {
     newCount: number;
     sent: number;
     removedSubscriptions: number;
-    /** Server-side signal-history sync for this pass (standard + on-chain). */
+    /** Server-side signal-history sync for this pass (standard + gold; on-chain/scalping record in their routes). */
     history?: HistorySyncSummary;
 }
 
@@ -136,15 +132,6 @@ function toCandidate(engine: string, url: string, signal: Signal, issuedAnchor: 
 function anchorFromEngineId(signal: Signal): string {
     const match = /-(\d{10,})$/.exec(signal.id);
     return match ? new Date(parseInt(match[1], 10)).toISOString() : signal.id;
-}
-
-/** Scalping universe — identical to GET /api/scalping/signals: the top
- *  30 pairs of MarketDataManager.getCryptoPairs(), MATIC/USDT mapped to
- *  POL/USDT (the MATIC spot series is frozen). */
-function scalpingUniverse(): Array<{ pair: string; marketType: MarketType }> {
-    return MarketDataManager.getCryptoPairs()
-        .slice(0, 30)
-        .map(pair => ({ pair: pair === 'MATIC/USDT' ? 'POL/USDT' : pair, marketType: MarketType.CRYPTO }));
 }
 
 /**
@@ -175,14 +162,14 @@ function scalpingV2WatchPairs(): string[] {
 }
 
 /**
- * Evaluate all five engines and return the currently active signals as
+ * Evaluate all four engines and return the currently active signals as
  * push candidates. Exported for testing/diagnostics. An engine that
  * fails (live data down) contributes nothing - its failure never
  * invents signals and never blocks the other engines.
  *
  * Identity notes (see the module doc comment):
  * - standard / scalping-v2 / gold: per-bar ids, behaviour unchanged.
- * - scalping / onchain: candidates carry their CURRENT decision-bar
+ * - onchain: candidates carry their CURRENT decision-bar
  *   anchor here; checkAndNotify() rewrites their ids to the FIRST-SEEN
  *   bar before the notified-set diff (see resolveFirstSeenAnchors).
  * - on-chain BTC dedup: the on-chain BTC leg is the standard core
@@ -190,54 +177,31 @@ function scalpingV2WatchPairs(): string[] {
  *   pair + side + decision bar in this pass, the on-chain BTC
  *   candidate is dropped. Correlated alt legs are distinct trades
  *   (own entries/levels) and are kept.
+ *
+ * Old Scalping is NOT evaluated here (disabled 2026-12-01) — see the
+ * module doc comment. Removing it also drops ~30 Binance calls per
+ * tick from the watcher's long pole.
  */
 export async function collectCurrentCandidates(): Promise<PushCandidate[]> {
     const candidates: PushCandidate[] = [];
 
     // ONE shared kline cache for the whole tick (see klineCache.ts):
-    // the five engines fetch heavily overlapping candle series (BTC 1H
+    // the four engines fetch heavily overlapping candle series (BTC 1H
     // and 4H in Standard and On-Chain, the correlated alts' 1H series
-    // in both, the 5m series in Scalping V2 and old Scalping). Without
+    // in both, the 5m series in Scalping V2). Without
     // it the tick fires ~200 Binance requests; with it each unique
     // (symbol, interval) series is fetched once. The cache is created
     // fresh per tick and passed explicitly — no module-level state, so
     // no cross-tick staleness. Route callers pass no cache.
     const klines = new TickKlineCache();
 
-    const [standard, v2, gold, scalping, onchain] = await Promise.allSettled([
+    const [standard, v2, gold, onchain] = await Promise.allSettled([
         generateStandardSignals(undefined, SignalType.FUTURE, klines),
         // Watcher-only V2 rotation (see scalpingV2WatchPairs below):
         // half the 53-pair universe per 5-min tick, full coverage over
         // 2 ticks. The /api/scalping-v2/signals route is NOT rotated.
         generateScalpingV2Signals(scalpingV2WatchPairs(), klines),
         generateGoldSignals(klines),
-        (async () => {
-            // One generator call per pair, run in parallel — same shape
-            // as GET /api/scalping/signals (the generator itself scans
-            // sequentially; 30 sequential Binance calls would risk the
-            // serverless timeout).
-            const settled = await Promise.allSettled(
-                scalpingUniverse().map(({ pair, marketType }) =>
-                    ScalpingSignalGenerator.generateScalpingSignals(
-                        [{ pair, marketType }],
-                        SignalType.FUTURE,
-                        { strict: true },
-                        klines
-                    )
-                )
-            );
-            const signals: Signal[] = [];
-            const barAnchors = new Map<string, number>();
-            for (const result of settled) {
-                if (result.status === 'fulfilled') {
-                    signals.push(...result.value.signals);
-                    for (const [pair, anchor] of result.value.barAnchors) {
-                        barAnchors.set(pair, anchor);
-                    }
-                }
-            }
-            return { signals, barAnchors };
-        })(),
         OnChainSignalGenerator.generateOnChainReport(klines)
     ]);
 
@@ -255,17 +219,12 @@ export async function collectCurrentCandidates(): Promise<PushCandidate[]> {
     }
     if (gold.status === 'fulfilled') {
         for (const signal of gold.value.signals) {
-            candidates.push(toCandidate('gold', '/gold', signal, anchorFromEngineId(signal)));
-        }
-    }
-    if (scalping.status === 'fulfilled') {
-        for (const signal of scalping.value.signals) {
-            const anchorMs = scalping.value.barAnchors.get(signal.pair);
-            if (anchorMs === undefined) continue; // cannot anchor -> never notify, never spam
-            const issued = new Date(anchorMs).toISOString();
-            const candidate = toCandidate('scalping', '/scalping', signal, issued, anchorMs);
-            candidate.firstSeenTtlSec = SCALPING_FIRSTSEEN_TTL_SEC;
-            candidates.push(candidate);
+            // The bar timestamp is embedded in the deterministic gold id;
+            // carry it as anchorMs so the watcher can record the
+            // first-seen history entry (same pattern as standard).
+            const anchorIso = anchorFromEngineId(signal);
+            const anchorMs = /^\d{4}-\d{2}-\d{2}T/.test(anchorIso) ? Date.parse(anchorIso) : undefined;
+            candidates.push(toCandidate('gold', '/gold', signal, anchorIso, anchorMs));
         }
     }
     if (onchain.status === 'fulfilled') {
@@ -299,7 +258,7 @@ export async function collectCurrentCandidates(): Promise<PushCandidate[]> {
 
 /**
  * First-seen anchor resolution for engines whose setups re-fire every
- * bar (scalping 5m, on-chain 1H). A candidate's id is built from its
+ * bar (on-chain 1H). A candidate's id is built from its
  * CURRENT decision bar by collectCurrentCandidates(); this rewrites it
  * to the bar the setup FIRST appeared on, stored in Redis under
  * push:firstseen:<engine>:<pair>:<direction> with a TTL equal to the
@@ -363,7 +322,7 @@ export async function checkAndNotify(): Promise<CheckSummary> {
     const candidates = await collectCurrentCandidates();
     const now = Date.now();
 
-    // Map scalping/on-chain candidates to their first-seen bar, so a
+    // Map on-chain candidates to their first-seen bar, so a
     // persistent setup notifies once per expiry window (see
     // resolveFirstSeenAnchors). Standard / v2 / gold ids are untouched.
     await resolveFirstSeenAnchors(redis, candidates);
@@ -382,6 +341,25 @@ export async function checkAndNotify(): Promise<CheckSummary> {
         recorded = await recordStandardSignals(standardSignals, barAnchors);
     } catch {
         recorded = 0;
+    }
+
+    // Gold history: record this tick's gold signals the same way, so a
+    // gold setup is captured even when nobody visits the /gold page.
+    // (The gold route records too; recordActive dedupes, so the second
+    // call is a no-op for an already-recorded setup.)
+    try {
+        const goldSignals = candidates
+            .filter(c => c.id.startsWith('gold:') && c.signal && c.anchorMs !== undefined)
+            .map(c => c.signal as Signal);
+        const goldAnchors = new Map<string, number>();
+        for (const c of candidates) {
+            if (c.id.startsWith('gold:') && c.signal && c.anchorMs !== undefined) {
+                goldAnchors.set(c.signal.pair, c.anchorMs);
+            }
+        }
+        recorded += await recordGoldSignals(goldSignals, goldAnchors);
+    } catch {
+        // Recording failure never breaks the notification check below.
     }
 
     let history: HistorySyncSummary | undefined;
