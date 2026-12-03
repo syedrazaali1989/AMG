@@ -9,13 +9,12 @@ import { SignalDirectionFilter } from '@/components/ui/SignalDirectionFilter';
 import { TrendingUp, Target, Activity, Award, RefreshCw } from 'lucide-react';
 
 /**
- * Scalping page (5m candles, 15-60 minute targets).
- *
- * Signals are generated SERVER-SIDE by /api/scalping/signals from live
- * Binance data, so every visitor sees the same signals for the same
- * market state. Futures only, crypto only: there is no spot path and
- * no forex path (forex scalping had no live 5m data source - its
- * prices were simulated). The scan repeats every 60 seconds.
+ * Scalping page (5m candles, 15-60 minute targets) — SIGNALS DISABLED
+ * (2026-12-01, owner decision): the old scalping engine was backtested
+ * on 90 days (27,992 trades, 11.3% win rate) and did not perform.
+ * /api/scalping/signals returns an empty list with disabled:true; this
+ * page shows the disabled notice and the verified completed-signals
+ * history stays visible at /scalping/completed.
  */
 export default function ScalpingPage() {
     const [signals, setSignals] = useState<Signal[]>([]);
@@ -55,8 +54,9 @@ export default function ScalpingPage() {
 
     useEffect(() => {
         fetchSignals();
-        const interval = setInterval(fetchSignals, 60 * 1000);
-        return () => clearInterval(interval);
+        // No auto-refresh: scalping signals are disabled (2026-12-01),
+        // so there is nothing new to scan for. The Rescan button still
+        // re-fetches the (empty) disabled payload.
     }, [fetchSignals]);
 
     // Calculate stats
@@ -76,6 +76,20 @@ export default function ScalpingPage() {
             <Navbar />
 
             <div className="container mx-auto px-4 py-8">
+                {/* Signals disabled notice */}
+                <div className="max-w-3xl mx-auto mb-8">
+                    <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg px-6 py-4 text-center">
+                        <p className="text-yellow-200 font-semibold mb-1">Scalping signals are disabled</p>
+                        <p className="text-sm text-muted-foreground">
+                            Scalping signals were backtested on 90 days of market data (27,992 trades,
+                            11.3% win rate) and did not perform, so they are disabled. Past scalping
+                            signals remain visible in the{' '}
+                            <a href="/scalping/completed" className="text-yellow-200 underline">completed history</a>.
+                            This page is market information only, not trading advice.
+                        </p>
+                    </div>
+                </div>
+
                 {/* Signal Direction Filter */}
                 <div className="mb-6">
                     <SignalDirectionFilter
@@ -136,10 +150,11 @@ export default function ScalpingPage() {
                     </div>
                 ) : signals.length === 0 ? (
                     <div className="glass rounded-lg p-12 text-center">
-                        <div className="text-xl font-bold mb-2">No scalping setups right now</div>
+                        <div className="text-xl font-bold mb-2">No scalping signals — disabled</div>
                         <div className="text-muted-foreground">
-                            The scan ran on live data but no pair passed the scalping score.
-                            The scan repeats every minute.
+                            Scalping signal generation is switched off (see the notice above).
+                            Past scalping signals remain in the{' '}
+                            <a href="/scalping/completed" className="underline">completed history</a>.
                         </div>
                     </div>
                 ) : (
