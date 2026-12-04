@@ -311,7 +311,7 @@ return (
                             </div>
                         </div>
                     ) : (
-                        <SignalList signals={signals} showCharts />
+                        <SignalList signals={signals} showCharts showFilters={false} />
                     )}
                 </>
             )}
