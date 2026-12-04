@@ -51,11 +51,31 @@ const handleDismissNotification = useCallback((id: string) => {
     setNotifications(prev => prev.filter(n => n.id !== id));
 }, []);
 
-// Load signals from SignalManager on mount and refresh every second
+// Load signals from SignalManager on mount and refresh every second.
+// MERGE, don't clobber: the 2-second price updater keeps live fields
+// (currentRsi / currentPrice / mexcPrice) in React state only — they are
+// never written back to storage. Replacing state wholesale here used to
+// wipe the fresh Current RSI within a second of it landing, so the card
+// almost always showed the frozen entry RSI. Stored signals stay the
+// source of truth for everything else (new/removed signals, status),
+// live ticking fields survive per signal id.
 useEffect(() => {
     const loadSignals = () => {
-        const activeSignals = SignalManager.getActiveSignals('standard');
-        setSignals(activeSignals);
+        const stored = SignalManager.getActiveSignals('standard');
+        setSignals(prev => {
+            if (prev.length === 0) return stored;
+            const liveById = new Map(prev.map(s => [s.id, s]));
+            return stored.map(s => {
+                const live = liveById.get(s.id);
+                if (!live) return s;
+                return {
+                    ...s,
+                    currentRsi: live.currentRsi ?? s.currentRsi,
+                    currentPrice: live.currentPrice ?? s.currentPrice,
+                    mexcPrice: live.mexcPrice ?? s.mexcPrice,
+                };
+            });
+        });
     };
 
     loadSignals();
@@ -133,13 +153,15 @@ const updateSignalPrices = useCallback(async () => {
                                 if (realMexcPrice) mexcPrice = realMexcPrice;
 
                                 try {
-                                    const recentData = await MarketDataManager.generateMarketData(
+                                    // Live "Current" RSI from 5-minute closes:
+                                    // the old 1H closes barely moved within an
+                                    // hour, so the gauge looked frozen. On
+                                    // failure the last known RSI is kept.
+                                    const freshRsi = await MarketDataManager.getLiveRSI(
                                         signal.pair,
-                                        signal.marketType,
-                                        30
+                                        signal.marketType
                                     );
-                                    const freshRsi = SignalGenerator.calculateCurrentRSI(recentData.prices);
-                                    if (freshRsi) currentRsi = freshRsi;
+                                    if (freshRsi !== null && freshRsi !== undefined) currentRsi = freshRsi;
                                 } catch (error) {
                                     console.error(`Failed to fetch RSI for ${signal.pair}:`, error);
                                 }

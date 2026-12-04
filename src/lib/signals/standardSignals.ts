@@ -118,5 +118,19 @@ export async function generateStandardSignals(
 
     const signals = await SignalGenerator.generateMultipleSignals(marketDataList, signalType);
 
+    // Live "Current" RSI per signal, from 5-minute closes — recomputed on
+    // every generation so the payload never ships a null currentRsi. The
+    // dashboard and coin pages fall back to the entry RSI when it is
+    // absent. A pair whose 1m fetch fails simply keeps no currentRsi;
+    // failure never blocks generation and never invents data.
+    await Promise.allSettled(signals.map(async (signal) => {
+        try {
+            const liveRsi = await BinanceAPI.getLiveRSI(signal.pair, cache);
+            if (liveRsi !== null) signal.currentRsi = liveRsi;
+        } catch {
+            // Keep the entry-RSI fallback for this pair.
+        }
+    }));
+
     return { signals, barAnchors, pairsLoaded: marketDataList.length, generatedAt: new Date().toISOString() };
 }
