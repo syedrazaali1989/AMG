@@ -358,11 +358,15 @@ interface FlowEdge {
  * when there is just one sink. Assets between -0.3 and +1.5 get no edges, the Fed
  * never has any, and with no sinks or no sources there are no edges
  * at all. Only assets placed on the map take part.
- * Fallback: on ordinary days nothing reaches +1.5σ, which used to
- * leave the map with no lines at all. Then the single strongest asset
- * becomes the sink, as long as it is a genuine gainer (z >= +0.75) -
- * the fan grammar below is unchanged, and on extreme days the +1.5σ
- * rule still governs exactly as measured.
+ * Fallback (lines always on): on ordinary days nothing reaches
+ * +1.5σ, which used to leave the map with no lines at all. Then the
+ * single strongest asset becomes the sink REGARDLESS of its z-score
+ * (no minimum gate), and if no asset is at or below -0.3σ the single
+ * weakest asset becomes the source, provided it is a different asset
+ * weaker than the sink. So whenever at least two live map assets have
+ * different z-scores, at least one edge exists and the map always
+ * shows flow. The fan grammar below is unchanged, and on extreme days
+ * the +1.5σ rule still governs exactly as measured.
  */
 const SINK_Z = 1.5;
 const SOURCE_Z = -0.3;
@@ -374,9 +378,13 @@ function computeFlowEdges(assets: FlowAsset[]): FlowEdge[] {
     let sinks = live.filter(a => a.zScore >= SINK_Z);
     if (sinks.length === 0 && live.length > 0) {
         const top = live.reduce((a, b) => (b.zScore > a.zScore ? b : a));
-        if (top.zScore >= 0.75) sinks = [top];
+        sinks = [top];
     }
-    const sources = live.filter(a => a.zScore <= SOURCE_Z);
+    let sources = live.filter(a => a.zScore <= SOURCE_Z);
+    if (sources.length === 0 && live.length > 0) {
+        const bottom = live.reduce((a, b) => (b.zScore < a.zScore ? b : a));
+        if (!sinks.some(s => s.id === bottom.id)) sources = [bottom];
+    }
     if (sinks.length === 0 || sources.length === 0) return [];
 
     const edges: FlowEdge[] = [];
