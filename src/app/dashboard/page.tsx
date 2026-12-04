@@ -8,6 +8,7 @@ import { MessageBox, useMessages } from '@/components/ui/MessageBox';
 import { ConfidenceFilter, ConfidenceLevel, filterSignalsByConfidence } from '@/components/ui/ConfidenceFilter';
 import { SignalDirectionFilter } from '@/components/ui/SignalDirectionFilter';
 import { SignalNotifications, SignalNotification } from '@/components/ui/SignalNotifications';
+import { BingXPanel } from '@/components/ui/BingXPanel';
 import { Signal, SignalType, MarketType, SignalDirection, SignalStatus } from '@/lib/signals/types';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { MarketDataManager } from '@/lib/signals/marketData';
@@ -380,6 +381,10 @@ return (
                     </div>
                 </div>
             </motion.div>
+
+            {/* BingX connection: balance + open positions (read-only until
+                keys are configured on the server) */}
+            <BingXPanel />
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
                 <StatsCard title="Total Signals" value={stats.totalSignals} icon={TrendingUp} />

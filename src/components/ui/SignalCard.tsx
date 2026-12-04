@@ -10,6 +10,9 @@ import { PredictionDisplay } from './PredictionDisplay';
 import { PatternDisplay } from './PatternDisplay';
 import { TimeframeDisplay } from './TimeframeDisplay';
 import { SignalChart } from './SignalChart';
+import { useState } from 'react';
+import { BingXTradeDialog } from './BingXTradeDialog';
+import { useBingXOwner } from './useBingXOwner';
 
 interface SignalCardProps {
     signal: Signal;
@@ -22,6 +25,10 @@ interface SignalCardProps {
 export function SignalCard({ signal, onClick, showChart = false }: SignalCardProps) {
     const isBuy = signal.direction === SignalDirection.BUY || signal.direction === SignalDirection.LONG;
     const isActive = signal.status === SignalStatus.ACTIVE;
+    const [tradeOpen, setTradeOpen] = useState(false);
+    // Owner-only: visitors never see the trade button (the server also
+    // rejects their order calls with 401).
+    const isBingXOwner = useBingXOwner();
     const isProfit = (signal.profitLossPercentage || 0) > 0;
 
     const statusColors = {
@@ -422,6 +429,20 @@ export function SignalCard({ signal, onClick, showChart = false }: SignalCardPro
 
             {/* News and Economic Events */}
             <NewsIndicator signal={signal} />
+
+            {/* Trade on BingX — OWNER ONLY, active crypto futures signals.
+                Opens a confirm dialog; nothing is placed until the user
+                confirms there, and the server refuses unless live trading
+                is explicitly enabled. */}
+            {isBingXOwner === true && isActive && signal.marketType === MarketType.CRYPTO && (
+                <button
+                    onClick={() => setTradeOpen(true)}
+                    className="w-full mb-3 rounded-lg bg-orange-500/10 border border-orange-500/30 text-orange-600 font-bold py-2.5 text-sm hover:bg-orange-500/20"
+                >
+                    Trade on BingX
+                </button>
+            )}
+            {tradeOpen && <BingXTradeDialog signal={signal} onClose={() => setTradeOpen(false)} />}
 
             {/* Footer Time */}
             <div className="flex items-center justify-end mt-2 pt-2 border-t border-border/30">
