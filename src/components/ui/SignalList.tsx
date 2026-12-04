@@ -16,9 +16,14 @@ interface SignalListProps {
     // so the charts stay readable, and widens to 3 columns from xl
     // (1280px+) so wide Windows screens show 3 cards per row.
     showCharts?: boolean;
+    // When false the Filters panel (search + market/type dropdowns) is
+    // hidden. Filtering defaults are all 'ALL', i.e. unfiltered, so
+    // hiding the panel changes nothing about which signals are shown.
+    // The dashboard hides it (user decision 2026-12-04); other pages keep it.
+    showFilters?: boolean;
 }
 
-export function SignalList({ signals, onSignalClick, onFilterChange, showCharts = false }: SignalListProps) {
+export function SignalList({ signals, onSignalClick, onFilterChange, showCharts = false, showFilters = true }: SignalListProps) {
     const [marketFilter, setMarketFilter] = useState<MarketType | 'ALL'>('ALL');
     const [signalFilter, setSignalFilter] = useState<SignalType | 'ALL'>('ALL');
     const [searchQuery, setSearchQuery] = useState('');
@@ -44,7 +49,8 @@ export function SignalList({ signals, onSignalClick, onFilterChange, showCharts 
 
     return (
         <div className="space-y-4">
-            {/* Filters */}
+            {/* Filters (hidden on the dashboard — user decision 2026-12-04) */}
+            {showFilters && (
             <div className="glass rounded-lg p-4">
                 <div className="flex items-center gap-2 mb-3">
                     <Filter className="w-5 h-5 text-primary" />
@@ -86,6 +92,7 @@ export function SignalList({ signals, onSignalClick, onFilterChange, showCharts 
                     </select>
                 </div>
             </div>
+            )}
 
             {/* Signal Count */}
             <div className="flex items-center justify-between text-sm text-muted-foreground">
@@ -98,7 +105,7 @@ export function SignalList({ signals, onSignalClick, onFilterChange, showCharts 
                     <div className="text-muted-foreground">
                         <Filter className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p className="text-lg font-semibold mb-1">No signals found</p>
-                        <p className="text-sm">Try adjusting your filters or check back later for new signals</p>
+                        <p className="text-sm">{showFilters ? 'Try adjusting your filters or check back later for new signals' : 'Check back later for new signals'}</p>
                     </div>
                 </div>
             ) : (
