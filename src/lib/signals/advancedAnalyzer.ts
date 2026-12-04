@@ -1,6 +1,8 @@
 // Advanced Market Analysis System
 // Combines macro, on-chain, derivatives, and technical data
 
+import { TechnicalIndicators } from './indicators';
+
 export enum MarketTrend {
     STRONG_BULLISH = 'STRONG_BULLISH',
     BULLISH = 'BULLISH',
@@ -206,8 +208,12 @@ export class AdvancedMarketAnalyzer {
             factors.push('Price near recent lows - bearish structure');
         }
 
-        // RSI simulation
-        const rsi = 30 + Math.random() * 40; // 30-70 range
+        // RSI from the same real closes the entry engine evaluated.
+        // NEVER simulated: the old random value contradicted the real RSI
+        // gauge on the card, changed on every regeneration, and fed ±8
+        // points of noise into the trend/risk score. With too few closes
+        // calculateRSI returns 50 (neutral), so no factor is pushed.
+        const rsi = TechnicalIndicators.calculateRSI(prices);
         if (rsi < 35) {
             score += 8;
             factors.push(`RSI oversold (${rsi.toFixed(1)}) - potential bounce`);

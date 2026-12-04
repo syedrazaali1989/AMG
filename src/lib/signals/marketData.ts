@@ -48,6 +48,23 @@ export class MarketDataManager {
         throw new Error(`Unsupported market type for ${pair}: ${marketType}`);
     }
 
+    /**
+     * Live "Current" RSI from 5-minute closes (RSI-14).
+     *
+     * The dashboard's 2-second price updater used to recompute RSI from
+     * the 1H closes generateMarketData returns, which barely moves within
+     * an hour. 5m closes tick with every price move, so this RSI visibly
+     * moves. Returns null for markets with no short-interval live source
+     * (callers keep the last known RSI); throws when live data is
+     * unavailable — never a simulated value.
+     */
+    static async getLiveRSI(pair: string, marketType: MarketType): Promise<number | null> {
+        if (marketType === MarketType.CRYPTO) {
+            return BinanceAPI.getLiveRSI(pair);
+        }
+        return null;
+    }
+
     static getForexPairs(): string[] {
         return [
             // Major Pairs

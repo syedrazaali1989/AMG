@@ -181,6 +181,24 @@ export class BinanceAPI {
     }
 
     /**
+     * Live "Current" RSI from 5-minute closes (RSI-14).
+     *
+     * The entry engine's RSI uses 1H closes, whose in-progress candle only
+     * gets genuinely new input once an hour — far too slow to look
+     * real-time. A 5m close ticks with every price move (the in-progress
+     * candle), so this RSI visibly moves second to second, without the
+     * jitter a 1m RSI shows on quiet ticks. Returns null when there are
+     * too few closes; throws when live data is unavailable — callers must
+     * keep the last known value, never invent one.
+     */
+    static async getLiveRSI(pair: string, cache?: TickKlineCache): Promise<number | null> {
+        const candles = await this.getCandles(pair, '5m', 100, cache);
+        const closes = candles.map(c => c.close);
+        if (closes.length < 15) return null;
+        return TechnicalIndicators.calculateRSI(closes);
+    }
+
+    /**
      * Get 24h tickers for ALL symbols in one call (used by the
      * money-rotation computation, which needs the whole universe).
      */
