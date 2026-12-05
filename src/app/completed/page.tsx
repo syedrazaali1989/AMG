@@ -24,6 +24,50 @@ function classifyOutcome(signal: any): OutcomeFilter | 'other' {
     return 'other';
 }
 
+// Blended net P&L (%) for one resolved signal — a display/stat convention
+// used ONLY on this page, computed in memory and never written back to
+// storage. The engines never close partial positions: TP1/TP2/TP3 are
+// milestones only (generator.ts: "TP1/TP2/TP3 are partial milestones
+// only; they never close a signal"), and the record's
+// profitLossPercentage is the full move to the single exit price
+// (SL for STOPPED, TP3 for COMPLETED, last close for EXPIRED — see
+// resolve.ts profitLossPercent). That made a TP1-then-SL signal read as
+// a full-SL loss even though it banked TP1 first.
+// Convention: 30% of the position closes at TP1, 30% more at TP2
+// (60% total), the remaining 40% at TP3 — the natural reading of the
+// card labels TP1 (30%), TP2 (60%), TP3 (100%). The levels come from
+// the record's own stored TP prices, so the engine's level fractions
+// (25/65/85 standard, 1/3-2/3-1/1 scalping) do not affect the math.
+// Signals with no TP hit keep the record's own P&L.
+//   TP1-then-SL: 0.30 x TP1 move - 0.70 x SL distance  (~ -0.61R std)
+//   TP2-then-SL: 0.30 x TP1 + 0.30 x TP2 - 0.40 x SL   (~ -0.03R std)
+//   Full TP3:    0.30 x TP1 + 0.30 x TP2 + 0.40 x TP3
+function blendedProfitPercentage(signal: any): number {
+    const recordPnl = signal.profitLossPercentage || 0;
+    const entry = signal.entryPrice;
+    const sl = signal.stopLoss;
+    if (typeof entry !== 'number' || !Number.isFinite(entry) || entry <= 0) return recordPnl;
+    if (typeof sl !== 'number' || !Number.isFinite(sl) || sl <= 0) return recordPnl;
+    const slDistPct = (Math.abs(sl - entry) / entry) * 100;
+    const hasLevel = (p: any) => typeof p === 'number' && Number.isFinite(p) && p > 0;
+    const movePct = (price: any) => hasLevel(price) ? (Math.abs(price - entry) / entry) * 100 : 0;
+    if (signal.tp3Hit && hasLevel(signal.takeProfit3)) {
+        return 0.30 * movePct(signal.takeProfit1) + 0.30 * movePct(signal.takeProfit2) + 0.40 * movePct(signal.takeProfit3);
+    }
+    if (signal.tp2Hit && hasLevel(signal.takeProfit2)) {
+        return 0.30 * movePct(signal.takeProfit1) + 0.30 * movePct(signal.takeProfit2) - 0.40 * slDistPct;
+    }
+    if (signal.tp1Hit && hasLevel(signal.takeProfit1)) {
+        return 0.30 * movePct(signal.takeProfit1) - 0.70 * slDistPct;
+    }
+    return recordPnl;
+}
+
+// Apply the blended P&L to in-memory copies only. The stored records
+// (localStorage and the server) keep the engine's realised P&L.
+const withBlendedPnl = (signals: any[]) =>
+    signals.map((s: any) => ({ ...s, profitLossPercentage: blendedProfitPercentage(s) }));
+
 export default function CompletedSignalsPage() {
     const [completedSignals, setCompletedSignals] = useState<(Signal & { completedAt: string; uniqueKey?: string })[]>([]);
     const [mounted, setMounted] = useState(false);
@@ -86,7 +130,7 @@ export default function CompletedSignalsPage() {
             try {
                 const signals = JSON.parse(saved);
                 localSignals = normalize(signals);
-                setCompletedSignals(localSignals);
+                setCompletedSignals(withBlendedPnl(localSignals));
                 localStorage.setItem('completedSignals', JSON.stringify(localSignals));
             } catch (error) {
                 console.error('Error loading completed signals:', error);
@@ -106,7 +150,7 @@ export default function CompletedSignalsPage() {
                 const merged = new Map<string, any>();
                 for (const s of localSignals) merged.set(s.id, s);
                 for (const s of serverSignals) merged.set(s.id, s);
-                setCompletedSignals(normalize(Array.from(merged.values())));
+                setCompletedSignals(withBlendedPnl(normalize(Array.from(merged.values()))));
             })
             .catch(() => undefined);
     }, [mounted]);
@@ -180,15 +224,17 @@ export default function CompletedSignalsPage() {
     // Calculate stats for the currently filtered view (engine + outcome).
     // The stat cards above the list are the summary strip for that view:
     // count, total P&L %, and win share all follow both filters.
+    // P&L here is the BLENDED net (see blendedProfitPercentage): a
+    // TP1/TP2-then-SL signal counts its banked TP portion, not the full
+    // SL move. Profitable = blended net > 0, and Win Rate is simply
+    // Profitable / Total in this view — the same definition on both
+    // cards, so they can never disagree (an Expired tab with 1
+    // profitable signal shows 100.0%, not 0.0%). Rates use proper
+    // 1-decimal rounding, never truncation.
     const profitableSignals = displaySignals.filter(s => (s.profitLossPercentage || 0) > 0);
     const totalProfit = displaySignals.reduce((sum, s) => sum + (s.profitLossPercentage || 0), 0);
     const avgProfit = displaySignals.length > 0 ? totalProfit / displaySignals.length : 0;
-    // Honest win rate: wins are signals that reached the FULL take profit
-    // (status COMPLETED); losses are stop-loss exits (STOPPED). EXPIRED
-    // signals count as neither and are excluded from the rate.
-    const winCount = displaySignals.filter(s => s.status === 'COMPLETED').length;
-    const lossCount = displaySignals.filter(s => s.status === 'STOPPED').length;
-    const winRate = (winCount + lossCount) > 0 ? (winCount / (winCount + lossCount)) * 100 : 0;
+    const winRate = displaySignals.length > 0 ? (profitableSignals.length / displaySignals.length) * 100 : 0;
 
     if (!mounted) {
         return null; // Prevent hydration mismatch
