@@ -65,15 +65,38 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
         }
     }, [accountStr, riskStr, leverage]);
 
+    // NOTE: hisaab signal ke primitive values (entry, SL, direction, TPs)
+    // se banta hai — poore signal object par memoize nahi karta. Signal
+    // objects app mein in place mutate hote hain (completed page ka
+    // normalize(), dashboard ka live merge), is liye object reference par
+    // memoize karne se panel purane signal ke numbers dikha sakta tha
+    // jabke card naya signal dikha raha ho. Primitives par dep rakhne se
+    // panel hamesha usi signal se hisaab karta hai jo card dikha raha hai.
+    const {
+        entryPrice: entry,
+        stopLoss: sl,
+        direction,
+        takeProfit,
+        takeProfit1,
+        takeProfit2,
+        takeProfit3,
+        tp1Hit,
+        tp2Hit,
+        tp3Hit,
+        pair,
+    } = signal;
+
     const calc = useMemo(() => {
-        const entry = signal.entryPrice;
-        const sl = signal.stopLoss;
         const account = parseFloat(accountStr) || 0;
         const risk = parseFloat(riskStr) || 0;
         if (!entry || !sl || entry <= 0 || sl <= 0 || sl === entry) return null;
 
         const isShort =
-            signal.direction === SignalDirection.SHORT || signal.direction === SignalDirection.SELL;
+            direction === SignalDirection.SHORT || direction === SignalDirection.SELL;
+        // SL entry ke ghalat taraf ho (LONG ka SL entry se upar, ya SHORT
+        // ka SL entry se neeche) to size ka hisaab bekaar hai — aisa
+        // record kharab hai, us se size nahi nikalte.
+        const slWrongSide = isShort ? sl <= entry : sl >= entry;
         const slMove = Math.abs(sl - entry);
         const slPct = (slMove / entry) * 100;
         const slFrac = slMove / entry;
@@ -89,12 +112,12 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
         const riskPct = account > 0 && risk > 0 ? (risk / account) * 100 : 0;
 
         const tps: { label: string; price: number; hit?: boolean }[] = [];
-        if (signal.takeProfit1 && signal.takeProfit2 && signal.takeProfit3) {
-            tps.push({ label: 'TP1', price: signal.takeProfit1, hit: signal.tp1Hit });
-            tps.push({ label: 'TP2', price: signal.takeProfit2, hit: signal.tp2Hit });
-            tps.push({ label: 'TP3', price: signal.takeProfit3, hit: signal.tp3Hit });
-        } else if (signal.takeProfit) {
-            tps.push({ label: 'TP', price: signal.takeProfit });
+        if (takeProfit1 && takeProfit2 && takeProfit3) {
+            tps.push({ label: 'TP1', price: takeProfit1, hit: tp1Hit });
+            tps.push({ label: 'TP2', price: takeProfit2, hit: tp2Hit });
+            tps.push({ label: 'TP3', price: takeProfit3, hit: tp3Hit });
+        } else if (takeProfit) {
+            tps.push({ label: 'TP', price: takeProfit });
         }
 
         const levels = tps.map((t) => {
@@ -106,13 +129,13 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
             };
         });
 
-        return { entry, sl, isShort, slPct, size, margin, qty, liq, isSafe, maxLev, riskPct, risk, account, levels };
-    }, [signal, accountStr, riskStr, leverage]);
+        return { entry, sl, isShort, slWrongSide, slPct, size, margin, qty, liq, isSafe, maxLev, riskPct, risk, account, levels };
+    }, [entry, sl, direction, takeProfit, takeProfit1, takeProfit2, takeProfit3, tp1Hit, tp2Hit, tp3Hit, accountStr, riskStr, leverage]);
 
     if (!calc) return null;
 
     const valid = calc.risk > 0 && calc.account > 0;
-    const base = signal.pair.split('/')[0];
+    const base = pair.split('/')[0];
 
     return (
         <div className="mb-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
@@ -170,6 +193,14 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
             </div>
 
             {valid ? (
+                calc.slWrongSide ? (
+                    <div className="rounded-lg p-2 text-center text-xs font-bold mb-2 bg-danger/20 text-danger">
+                        SL ghalat taraf hai — {calc.isShort ? 'SHORT' : 'LONG'} ka SL entry se{' '}
+                        {calc.isShort ? 'upar' : 'neeche'} hona chahiye tha (entry{' '}
+                        {formatPrice(calc.entry, 5)}, SL {formatPrice(calc.sl, 5)}). Is signal
+                        ka size nahi nikala ja sakta.
+                    </div>
+                ) : (
                 <>
                     {/* Safety verdict */}
                     <div
@@ -243,6 +274,7 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
                         lagata.
                     </div>
                 </>
+                )
             ) : (
                 <div className="text-[11px] text-muted-foreground">
                     Account aur risk daalein — phir size, margin aur liquidation yahan aa jayega.
