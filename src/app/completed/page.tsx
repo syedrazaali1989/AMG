@@ -7,10 +7,28 @@ import { Signal } from '@/lib/signals/types';
 import { motion } from 'framer-motion';
 import { TrendingUp, Trophy, Target } from 'lucide-react';
 
+type OutcomeFilter = 'all' | 'tp3' | 'tp2' | 'tp1' | 'sl' | 'expired';
+
+// Outcome bucket = furthest TP milestone reached. A signal that banked a TP
+// and then stopped out or expired stays in its TP bucket — the TP profit
+// was already banked. Only signals with no TP hit at all reach SL/Expired.
+// COMPLETED means full TP reached, so it counts as TP3 even if the stored
+// tp3Hit flag is missing (defensive; no such record exists in live data).
+function classifyOutcome(signal: any): OutcomeFilter | 'other' {
+    if (signal.tp3Hit) return 'tp3';
+    if (signal.tp2Hit) return 'tp2';
+    if (signal.tp1Hit) return 'tp1';
+    if (signal.status === 'COMPLETED') return 'tp3';
+    if (signal.status === 'STOPPED') return 'sl';
+    if (signal.status === 'EXPIRED') return 'expired';
+    return 'other';
+}
+
 export default function CompletedSignalsPage() {
     const [completedSignals, setCompletedSignals] = useState<(Signal & { completedAt: string; uniqueKey?: string })[]>([]);
     const [mounted, setMounted] = useState(false);
     const [activeFilter, setActiveFilter] = useState<'all' | 'standard' | 'scalping' | 'onchain'>('all');
+    const [activeOutcome, setActiveOutcome] = useState<OutcomeFilter>('all');
 
     useEffect(() => {
         setMounted(true);
@@ -106,14 +124,36 @@ export default function CompletedSignalsPage() {
                 )
                 : completedSignals;
 
+    // Outcome buckets, counted on the engine-filtered list so the two
+    // filters combine: tab counts always reflect the current engine view.
+    const outcomeCounts: Record<OutcomeFilter, number> = {
+        all: filteredSignals.length,
+        tp3: 0,
+        tp2: 0,
+        tp1: 0,
+        sl: 0,
+        expired: 0,
+    };
+    filteredSignals.forEach((s: any) => {
+        const outcome = classifyOutcome(s);
+        if (outcome !== 'other') outcomeCounts[outcome] += 1;
+    });
+
+    // Outcome filter applies on top of the engine filter; both apply at once.
+    // 'All' always shows everything the engine filter shows — no signal
+    // can vanish from it.
+    const displaySignals = activeOutcome === 'all'
+        ? filteredSignals
+        : filteredSignals.filter((s: any) => classifyOutcome(s) === activeOutcome);
+
     // Separate signals by type for 'All' filter
-    const standardSignals = filteredSignals.filter((s: any) =>
+    const standardSignals = displaySignals.filter((s: any) =>
         s.isScalping !== true &&
         !s.id.startsWith('ONCHAIN') &&
         !s.id.startsWith('CORR')
     );
-    const scalpingSignals = filteredSignals.filter((s: any) => s.isScalping === true);
-    const onchainSignals = filteredSignals.filter((s: any) =>
+    const scalpingSignals = displaySignals.filter((s: any) => s.isScalping === true);
+    const onchainSignals = displaySignals.filter((s: any) =>
         s.id.startsWith('ONCHAIN') || s.id.startsWith('CORR')
     );
 
@@ -137,15 +177,17 @@ export default function CompletedSignalsPage() {
     const scalpingGroupedByDate = groupByDate(scalpingSignals);
     const onchainGroupedByDate = groupByDate(onchainSignals);
 
-    // Calculate stats for filtered signals
-    const profitableSignals = filteredSignals.filter(s => (s.profitLossPercentage || 0) > 0);
-    const totalProfit = filteredSignals.reduce((sum, s) => sum + (s.profitLossPercentage || 0), 0);
-    const avgProfit = filteredSignals.length > 0 ? totalProfit / filteredSignals.length : 0;
+    // Calculate stats for the currently filtered view (engine + outcome).
+    // The stat cards above the list are the summary strip for that view:
+    // count, total P&L %, and win share all follow both filters.
+    const profitableSignals = displaySignals.filter(s => (s.profitLossPercentage || 0) > 0);
+    const totalProfit = displaySignals.reduce((sum, s) => sum + (s.profitLossPercentage || 0), 0);
+    const avgProfit = displaySignals.length > 0 ? totalProfit / displaySignals.length : 0;
     // Honest win rate: wins are signals that reached the FULL take profit
     // (status COMPLETED); losses are stop-loss exits (STOPPED). EXPIRED
     // signals count as neither and are excluded from the rate.
-    const winCount = filteredSignals.filter(s => s.status === 'COMPLETED').length;
-    const lossCount = filteredSignals.filter(s => s.status === 'STOPPED').length;
+    const winCount = displaySignals.filter(s => s.status === 'COMPLETED').length;
+    const lossCount = displaySignals.filter(s => s.status === 'STOPPED').length;
     const winRate = (winCount + lossCount) > 0 ? (winCount / (winCount + lossCount)) * 100 : 0;
 
     if (!mounted) {
@@ -164,7 +206,7 @@ export default function CompletedSignalsPage() {
                             <Target className="w-4 h-4 text-primary" />
                             <span className="text-sm text-muted-foreground">Total Completed</span>
                         </div>
-                        <div className="text-2xl font-bold">{filteredSignals.length}</div>
+                        <div className="text-2xl font-bold">{displaySignals.length}</div>
                     </motion.div>
 
                     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="glass rounded-lg p-4">
@@ -250,13 +292,42 @@ export default function CompletedSignalsPage() {
                     </button>
                 </motion.div>
 
+                {/* Outcome Filter Tabs — combine with the engine filter above */}
+                <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.55 }}
+                    className="flex flex-wrap items-center gap-2 mb-8"
+                >
+                    <span className="text-sm text-muted-foreground mr-1">Outcome:</span>
+                    {([
+                        { key: 'all', label: 'All', activeClass: 'bg-primary text-primary-foreground shadow-lg scale-105' },
+                        { key: 'tp3', label: 'TP3', activeClass: 'bg-green-500 text-white shadow-lg scale-105' },
+                        { key: 'tp2', label: 'TP2', activeClass: 'bg-emerald-500 text-white shadow-lg scale-105' },
+                        { key: 'tp1', label: 'TP1', activeClass: 'bg-blue-500 text-white shadow-lg scale-105' },
+                        { key: 'sl', label: 'SL', activeClass: 'bg-red-500 text-white shadow-lg scale-105' },
+                        { key: 'expired', label: 'Expired', activeClass: 'bg-zinc-500 text-white shadow-lg scale-105' },
+                    ] as { key: OutcomeFilter; label: string; activeClass: string }[]).map((tab) => (
+                        <button
+                            key={tab.key}
+                            onClick={() => setActiveOutcome(tab.key)}
+                            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${activeOutcome === tab.key
+                                ? tab.activeClass
+                                : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+                                }`}
+                        >
+                            {tab.label} ({outcomeCounts[tab.key]})
+                        </button>
+                    ))}
+                </motion.div>
+
                 {/* Signals Sections */}
                 {/* Signals Display */}
-                {filteredSignals.length > 0 ? (
+                {displaySignals.length > 0 ? (
                     activeFilter === 'all' ? (
                         // For 'All' filter: Show all signals mixed by date without section headings
                         <div className="space-y-8">
-                            {Object.entries(groupByDate(filteredSignals)).map(([date, signals]: [string, any]) => (
+                            {Object.entries(groupByDate(displaySignals)).map(([date, signals]: [string, any]) => (
                                 <div key={`all-${date}`}>
                                     <h3 className="text-lg font-semibold mb-4 text-primary/70">{date}</h3>
                                     <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -379,9 +450,11 @@ export default function CompletedSignalsPage() {
                 ) : (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-16">
                         <Trophy className="w-16 h-16 mx-auto mb-4 text-muted-foreground opacity-50" />
-                        <h3 className="text-xl font-semibold mb-2">No Completed Signals Yet</h3>
+                        <h3 className="text-xl font-semibold mb-2">{completedSignals.length === 0 ? 'No Completed Signals Yet' : 'No Signals In This Outcome Yet'}</h3>
                         <p className="text-muted-foreground">
-                            Signals that hit their Take Profit targets will appear here
+                            {completedSignals.length === 0
+                                ? 'Signals that hit their Take Profit targets will appear here'
+                                : 'Try another outcome tab or engine filter'}
                         </p>
                     </motion.div>
                 )}
