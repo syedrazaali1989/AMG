@@ -12,6 +12,7 @@ import { TimeframeDisplay } from './TimeframeDisplay';
 import { SignalChart } from './SignalChart';
 import { useState } from 'react';
 import { BingXTradeDialog } from './BingXTradeDialog';
+import { PositionSizeCalculator } from './PositionSizeCalculator';
 import { useBingXOwner } from './useBingXOwner';
 
 interface SignalCardProps {
@@ -405,6 +406,9 @@ export function SignalCard({ signal, onClick, showChart = false }: SignalCardPro
                     </div>
                 </div>
             )}
+
+            {/* Position Size Calculator — auto-filled from this signal */}
+            <PositionSizeCalculator signal={signal} />
 
             {/* P/L Display */}
             {signal.profitLossPercentage !== undefined && (
