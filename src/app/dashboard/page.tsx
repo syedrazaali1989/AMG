@@ -21,10 +21,13 @@ export default function DashboardPage() {
     const [dataUnavailable, setDataUnavailable] = useState(false);
     const [loadingProgress, setLoadingProgress] = useState(0); // 0-100
     const [loadingStatus, setLoadingStatus] = useState('Initializing...'); // Status message
-    const [selectedMarket, setSelectedMarket] = useState<'CRYPTO' | 'FOREX' | null>(null);
+    // Crypto (futures) is the default market, so signal generation
+    // starts on page load — no market click is needed to see signals.
+    // The button below re-selects the market and regenerates.
+    const [selectedMarket, setSelectedMarket] = useState<'CRYPTO' | 'FOREX' | null>('CRYPTO');
     // Futures only: the site serves no spot signals, so there is no
-    // type selector. CRYPTO selection sets this to FUTURE directly.
-    const [selectedType, setSelectedType] = useState<'FUTURE' | null>(null);
+    // type selector. CRYPTO defaults to FUTURE directly.
+    const [selectedType, setSelectedType] = useState<'FUTURE' | null>('FUTURE');
 
     // Auto-migrate old signals to new SignalManager format
     useEffect(() => {
@@ -83,7 +86,9 @@ useEffect(() => {
     return () => clearInterval(interval);
 }, []);
 
-// AUTO-START: When market and type are selected, ALWAYS start auto-generation
+// AUTO-START: Crypto/Futures are the default, so generation starts
+// on page load and signals appear without any click. Re-runs if the
+// user re-selects the market via the button below.
 useEffect(() => {
     if (!selectedMarket || !selectedType) return;
 
@@ -263,9 +268,10 @@ return (
         <div className="container mx-auto px-4 py-8">
             <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="mb-8">
                 <div className="flex flex-col gap-6">
-                    {/* Step 1: Select Market Type */}
+                    {/* Market selector — Crypto is the default; the button
+                        re-selects / regenerates, it is not required to see signals */}
                     <div>
-                        <p className="text-sm text-muted-foreground mb-2">Step 1: Market</p>
+                        <p className="text-sm text-muted-foreground mb-2">Market</p>
                         <div className="glass rounded-lg p-1 w-fit">
                             <button
                                 onClick={() => {
