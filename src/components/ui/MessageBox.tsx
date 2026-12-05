@@ -2,7 +2,7 @@
 
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, CheckCircle, AlertCircle, Info, AlertTriangle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 export type MessageType = 'success' | 'error' | 'info' | 'warning';
@@ -97,34 +97,42 @@ function MessageItem({ message, onDismiss }: { message: Message; onDismiss: (id:
     );
 }
 
-// Hook for managing messages
+// Hook for managing messages.
+//
+// All callbacks are memoised on purpose: the dashboard's 2-second live
+// price/RSI updater is a useCallback keyed on showSuccess, and its
+// interval effect depends on that callback. If these functions got a new
+// identity on every render, the effect would clear and recreate the
+// interval on every render (the dashboard re-renders every second from
+// its signal reload loop) and the 2s interval would never fire — live
+// price and Current RSI would freeze. Keep them stable.
 export function useMessages() {
     const [messages, setMessages] = useState<Message[]>([]);
 
-    const addMessage = (message: Omit<Message, 'id'>) => {
+    const addMessage = useCallback((message: Omit<Message, 'id'>) => {
         const id = `${Date.now()}-${Math.random()}`;
         setMessages((prev) => [...prev, { ...message, id }]);
-    };
+    }, []);
 
-    const dismissMessage = (id: string) => {
+    const dismissMessage = useCallback((id: string) => {
         setMessages((prev) => prev.filter((m) => m.id !== id));
-    };
+    }, []);
 
-    const showSuccess = (title: string, description?: string, duration = 5000) => {
+    const showSuccess = useCallback((title: string, description?: string, duration = 5000) => {
         addMessage({ type: 'success', title, description, duration });
-    };
+    }, [addMessage]);
 
-    const showError = (title: string, description?: string, duration = 7000) => {
+    const showError = useCallback((title: string, description?: string, duration = 7000) => {
         addMessage({ type: 'error', title, description, duration });
-    };
+    }, [addMessage]);
 
-    const showInfo = (title: string, description?: string, duration = 5000) => {
+    const showInfo = useCallback((title: string, description?: string, duration = 5000) => {
         addMessage({ type: 'info', title, description, duration });
-    };
+    }, [addMessage]);
 
-    const showWarning = (title: string, description?: string, duration = 6000) => {
+    const showWarning = useCallback((title: string, description?: string, duration = 6000) => {
         addMessage({ type: 'warning', title, description, duration });
-    };
+    }, [addMessage]);
 
     return {
         messages,
