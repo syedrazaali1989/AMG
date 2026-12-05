@@ -407,8 +407,10 @@ export function SignalCard({ signal, onClick, showChart = false }: SignalCardPro
                 </div>
             )}
 
-            {/* Position Size Calculator — auto-filled from this signal */}
-            <PositionSizeCalculator signal={signal} />
+            {/* Position Size Calculator — auto-filled from this signal.
+                key={signal.id} forces a fresh calculator per signal, so a
+                reused card instance can never show another signal's numbers. */}
+            <PositionSizeCalculator key={signal.id} signal={signal} />
 
             {/* P/L Display */}
             {signal.profitLossPercentage !== undefined && (
