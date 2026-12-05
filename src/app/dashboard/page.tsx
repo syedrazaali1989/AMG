@@ -117,7 +117,9 @@ const updateSignalPrices = useCallback(async () => {
             (async () => {
                 try {
                     // Use backend proxy instead of direct Binance API (no CORS!)
-                    const response = await fetch('/api/binance/prices');
+                    // Bounded: a hung proxy fetch must not stall the whole
+                    // update tick — the outer catch logs and the next tick retries.
+                    const response = await fetch('/api/binance/prices', { signal: AbortSignal.timeout(8000) });
 
                     if (!response.ok) {
                         console.error('Failed to fetch prices from proxy');
@@ -141,6 +143,7 @@ const updateSignalPrices = useCallback(async () => {
                     // Update signals with new prices
                     setSignals(prevSignals => {
                         const updatedSignalsPromises = prevSignals.map(async signal => {
+                            try {
                             let newPrice = signal.currentPrice;
                             let mexcPrice = signal.mexcPrice;
                             let currentRsi = signal.rsi;
@@ -197,10 +200,19 @@ const updateSignalPrices = useCallback(async () => {
                             }
 
                             return { ...updatedSignal, mexcPrice, currentRsi };
+                            } catch (error) {
+                                // One bad signal must never kill the batch:
+                                // keep its last known values and let the
+                                // other cards update.
+                                console.error(`Price update failed for ${signal.pair}:`, error);
+                                return signal;
+                            }
                         });
 
-                        Promise.all(updatedSignalsPromises).then(updatedSignals => {
-                            setSignals(updatedSignals);
+                        // allSettled, not all: a single rejected signal used
+                        // to drop the whole batch, freezing every card.
+                        Promise.allSettled(updatedSignalsPromises).then(results => {
+                            setSignals(results.map((r, i) => (r.status === 'fulfilled' ? r.value : prevSignals[i])));
                         });
 
                         return prevSignals; // Return current until async completes

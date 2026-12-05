@@ -36,11 +36,14 @@ export class MexcAPI {
      */
     static async getMultiplePrices(symbols: string[]): Promise<Map<string, number>> {
         try {
+            // Bounded: a hung MEXC request must not stall the dashboard's
+            // price update tick (it only feeds the fallback mexcPrice).
             const response = await fetch(`${this.BASE_URL}/ticker/price`, {
                 method: 'GET',
                 headers: {
                     'Content-Type': 'application/json',
                 },
+                signal: AbortSignal.timeout(8000),
             });
 
             if (!response.ok) {

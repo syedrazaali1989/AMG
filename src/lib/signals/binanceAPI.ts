@@ -135,8 +135,11 @@ export class BinanceAPI {
     ): Promise<number[][]> {
         const fetchFn = async (): Promise<number[][]> => {
             try {
+                // Bounded: a hung klines request must not stall the
+                // dashboard's whole price/RSI update batch.
                 const response = await fetch(
-                    `${this.BASE_URL}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`
+                    `${this.BASE_URL}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`,
+                    { signal: AbortSignal.timeout(10000) }
                 );
 
                 if (!response.ok) {
