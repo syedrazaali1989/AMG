@@ -196,9 +196,11 @@ export class SignalGenerator {
         // Generate signal ID
         const id = `${pair.replace('/', '')}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
-        // Set expiration (48 hours for futures signals)
+        // Set expiration (24 hours for futures signals — owner decision
+        // 2026-12-07; the published backtest ran at 48h, so live outcomes
+        // at 24h will differ: day-2 TPs become expiries)
         const expiresAt = new Date();
-        expiresAt.setHours(expiresAt.getHours() + 48);
+        expiresAt.setHours(expiresAt.getHours() + 24);
 
         // Get relevant news and economic events
         const newsEvents = await NewsAnalyzer.getNewsSummary(pair);

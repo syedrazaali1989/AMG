@@ -11,7 +11,7 @@ import { SignalManager } from '@/lib/services/signalManager';
 import { SignalCatchup } from '@/lib/services/signalCatchup';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { fetchBinancePrice } from '@/lib/utils/binancePrices';
-import { useServerActiveSignals, mergeServerSignals } from '@/components/ui/ServerActiveSignals';
+import { useServerActiveSignals, mergeFreshServerSignals } from '@/components/ui/ServerActiveSignals';
 import { TrendingUp, Activity, Award, Waves, RefreshCw } from 'lucide-react';
 
 interface CompletedRecord {
@@ -52,10 +52,12 @@ export default function OnChainPage() {
     // Server-side active On-Chain signals (Redis history), merged into the
     // list below — no separate section. Deduped by setup: when this browser
     // generated the same setup, only the server record shows (canonical
-    // first-seen entry/SL/TP), tagged "Server" on its card.
+    // first-seen entry/SL/TP), tagged "Server" on its card. FRESH only
+    // (issued within the last 6h — see FRESH_WINDOW_HOURS): older
+    // still-running records live on the /running page, not here.
     const serverOnChain = useServerActiveSignals('onchain');
     const displaySignals = useMemo(
-        () => mergeServerSignals(signals, serverOnChain.records),
+        () => mergeFreshServerSignals(signals, serverOnChain.records),
         [signals, serverOnChain.records]
     );
 

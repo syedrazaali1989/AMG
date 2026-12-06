@@ -110,10 +110,11 @@ export class CorrelatedSignalGenerator {
                 MarketType.CRYPTO
             );
 
-            // Same expiry convention as the primary BTC signal (48h);
-            // TP1/TP2 are milestones, only the final TP completes it.
+            // Same expiry convention as the primary BTC signal (24h —
+            // owner decision 2026-12-07; was 48h); TP1/TP2 are
+            // milestones, only the final TP completes it.
             const expiresAt = new Date();
-            expiresAt.setHours(expiresAt.getHours() + 48);
+            expiresAt.setHours(expiresAt.getHours() + 24);
 
             // Create signal
             const signal: Signal = {

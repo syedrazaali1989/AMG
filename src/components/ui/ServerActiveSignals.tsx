@@ -15,15 +15,20 @@ import {
 // The dashboard's and the engine pages' own lists are per-browser
 // (localStorage) and only ever show signals this browser generated while
 // the app was open. The server watcher runs 24/7 and records every signal
-// it sees in Redis — those records are the "server" signals. Each engine
-// page merges its own engine's server records into the list it already
-// shows (client signals first, server records after), deduped by
-// engine+pair+direction so the same setup never appears twice — the server
-// record wins, its first-seen entry/SL/TP are canonical. Server-sourced
-// cards carry a "Server" tag (see SignalCard).
+// it sees in Redis — those records are the "server" signals.
 //
-// There is deliberately NO separate "Server Active" section anywhere:
-// the signals appear on their own engine's page, inline with the rest.
+// FRESH vs RUNNING (owner decision 2026-12-07): new signals and running
+// signals are kept separate and never merged into one list. Each engine
+// page merges its own engine's server records ONLY while they are fresh
+// (issued within FRESH_WINDOW_HOURS — see mergeFreshServerSignals);
+// older still-valid records leave the engine page and live only on the
+// /running page, grouped by engine then by issued date (see
+// groupRunningRecords). The dedupe rule (server record wins over the
+// same-setup client signal) applies only while the server record is
+// actually displayed on that page — once it ages off, the client signal
+// reappears.
+//
+// Server-sourced cards carry a "Server" tag (see SignalCard).
 //
 // NOTE: there is no server source for Scalping V2 — the history store
 // records standard, on-chain, scalping and gold only, so no V2 page
@@ -126,6 +131,26 @@ function isStillValid(record: ServerActiveRecord): boolean {
     return ms > Date.now();
 }
 
+/**
+ * Fresh window (DISPLAY only — it never changes a signal's expiry):
+ * a server record counts as "fresh" for its engine page while it was
+ * issued within the last FRESH_WINDOW_HOURS. After that it leaves the
+ * engine page and lives only on the /running page until it expires.
+ * One-line change if the owner wants a different window.
+ */
+export const FRESH_WINDOW_HOURS = 6;
+
+/**
+ * True while the record was issued within the fresh window. Records
+ * with an unparseable issuedAt are treated as fresh (fail open —
+ * show, don't hide).
+ */
+export function isFreshServerRecord(record: ServerActiveRecord): boolean {
+    const ms = new Date(record.issuedAt).getTime();
+    if (Number.isNaN(ms)) return true;
+    return Date.now() - ms <= FRESH_WINDOW_HOURS * 60 * 60 * 1000;
+}
+
 /** Convert one server history record into a card-ready Signal. */
 export function serverRecordToSignal(record: ServerActiveRecord): Signal {
     return {
@@ -172,8 +197,93 @@ export function mergeServerSignals(client: Signal[], server: ServerActiveRecord[
     return [...dedupeClientSignals(client, valid), ...valid.map(serverRecordToSignal)];
 }
 
-/** Fetch this engine's still-open server records, refreshed every 60s. */
-export function useServerActiveSignals(engine: ServerEngine): {
+/**
+ * Engine-page merge: client signals (deduped) + FRESH server records
+ * only. A record older than the fresh window never reaches the list —
+ * and never suppresses the client signal for the same setup (dedupe
+ * runs on the fresh set only), so the phone's own signal reappears
+ * once the server record ages off to the /running page.
+ */
+export function mergeFreshServerSignals(client: Signal[], server: ServerActiveRecord[]): Signal[] {
+    const fresh = server.filter(r => isStillValid(r) && isFreshServerRecord(r));
+    return [...dedupeClientSignals(client, fresh), ...fresh.map(serverRecordToSignal)];
+}
+
+/** One engine's running signals for one issued date, newest first. */
+export type RunningGroup = {
+    engine: ServerEngine;
+    engineLabel: string;
+    /** Local yyyy-mm-dd of the issued date (grouping key). */
+    dateKey: string;
+    /** Display label, e.g. "7 Dec 2026". */
+    dateLabel: string;
+    signals: Signal[];
+};
+
+const RUNNING_ENGINE_ORDER: ServerEngine[] = ['standard', 'onchain', 'gold'];
+
+const RUNNING_ENGINE_LABELS: Record<ServerEngine, string> = {
+    standard: 'Standard',
+    onchain: 'On-Chain',
+    gold: 'Gold',
+};
+
+/** Engine of a record, for grouping (on-chain records are also recognised by their ONCHAIN id prefix). */
+function engineOfRecord(record: ServerActiveRecord): ServerEngine | null {
+    const token = (record.engine || '').toLowerCase();
+    if (token === 'standard' || token === 'onchain' || token === 'gold') return token;
+    if (record.id.startsWith('ONCHAIN')) return 'onchain';
+    return null;
+}
+
+/**
+ * Group still-valid server records for the /running page: by engine
+ * (Standard, On-Chain, Gold — in that order), then by issued date
+ * (newest date first; within a date, newest signal first). Expired
+ * records are dropped. Dates use the viewer's local calendar day.
+ */
+export function groupRunningRecords(records: ServerActiveRecord[]): RunningGroup[] {
+    const byEngine = new Map<ServerEngine, Map<string, ServerActiveRecord[]>>();
+    for (const rec of records) {
+        if (!rec || typeof rec.id !== 'string') continue;
+        if (!isStillValid(rec)) continue;
+        const engine = engineOfRecord(rec);
+        if (!engine) continue;
+        const issued = new Date(rec.issuedAt);
+        if (Number.isNaN(issued.getTime())) continue;
+        const dateKey = `${issued.getFullYear()}-${String(issued.getMonth() + 1).padStart(2, '0')}-${String(issued.getDate()).padStart(2, '0')}`;
+        let dates = byEngine.get(engine);
+        if (!dates) { dates = new Map(); byEngine.set(engine, dates); }
+        let list = dates.get(dateKey);
+        if (!list) { list = []; dates.set(dateKey, list); }
+        list.push(rec);
+    }
+    const groups: RunningGroup[] = [];
+    for (const engine of RUNNING_ENGINE_ORDER) {
+        const dates = byEngine.get(engine);
+        if (!dates) continue;
+        const keys = [...dates.keys()].sort().reverse(); // newest date first (yyyy-mm-dd sorts lexically)
+        for (const dateKey of keys) {
+            const list = [...(dates.get(dateKey) ?? [])].sort(
+                (a, b) => new Date(b.issuedAt).getTime() - new Date(a.issuedAt).getTime()
+            );
+            const first = new Date(list[0].issuedAt);
+            const dateLabel = first.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+            groups.push({
+                engine,
+                engineLabel: RUNNING_ENGINE_LABELS[engine],
+                dateKey,
+                dateLabel,
+                signals: list.map(serverRecordToSignal),
+            });
+        }
+    }
+    return groups;
+}
+
+/** Fetch this engine's still-open server records, refreshed every 60s.
+    Pass 'all' for the /running page (all three engines' records). */
+export function useServerActiveSignals(engine: ServerEngine | 'all'): {
     records: ServerActiveRecord[];
     configured: boolean;
     error: boolean;
@@ -237,6 +347,11 @@ export function useServerActiveSignals(engine: ServerEngine): {
                     // store, so the display layer drops them here.
                     if (!isStillValid(rec)) return false;
                     const token = (rec.engine || '').toLowerCase();
+                    // 'all' is the /running page: every engine's records
+                    // (scalping excluded — that engine is switched off).
+                    if (engine === 'all') {
+                        return token === 'standard' || token === 'onchain' || token === 'gold' || rec.id.startsWith('ONCHAIN');
+                    }
                     if (engine === 'onchain') return token === 'onchain' || rec.id.startsWith('ONCHAIN');
                     return token === engine;
                 });

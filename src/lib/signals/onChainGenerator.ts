@@ -238,12 +238,12 @@ export class OnChainSignalGenerator {
         // Get available exchanges
         const availableExchanges = ExchangeAvailability.getAvailableExchanges(pair, MarketType.CRYPTO);
 
-        // FUTURE signals expire after 48h (repo-wide convention); the
-        // outcome updater marks an unfilled signal EXPIRED at that point,
-        // never a win. TP1/TP2 are milestones - only the final TP
-        // completes the trade.
+        // FUTURE signals expire after 24h (owner decision 2026-12-07;
+        // was 48h). The outcome updater marks an unfilled signal EXPIRED
+        // at that point, never a win. TP1/TP2 are milestones - only the
+        // final TP completes the trade.
         const expiresAt = new Date();
-        expiresAt.setHours(expiresAt.getHours() + 48);
+        expiresAt.setHours(expiresAt.getHours() + 24);
 
         // Create signal
         const signal: Signal = {

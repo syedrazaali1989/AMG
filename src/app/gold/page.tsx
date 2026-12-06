@@ -9,7 +9,7 @@ import { SignalManager } from '@/lib/services/signalManager';
 import { SignalCatchup } from '@/lib/services/signalCatchup';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { fetchBinancePrice } from '@/lib/utils/binancePrices';
-import { useServerActiveSignals, mergeServerSignals } from '@/components/ui/ServerActiveSignals';
+import { useServerActiveSignals, mergeFreshServerSignals } from '@/components/ui/ServerActiveSignals';
 import { TrendingUp, Activity, Award, Coins, RefreshCw } from 'lucide-react';
 
 // The gold engine prices on PAXG/USDT (Binance spot). Signal cards show
@@ -44,10 +44,12 @@ export default function GoldPage() {
     // Server-side active Gold signals (Redis history), merged into the
     // list below — no separate section. Deduped by setup: when this browser
     // generated the same setup, only the server record shows (canonical
-    // first-seen entry/SL/TP), tagged "Server" on its card.
+    // first-seen entry/SL/TP), tagged "Server" on its card. FRESH only
+    // (issued within the last 6h — see FRESH_WINDOW_HOURS): older
+    // still-running records live on the /running page, not here.
     const serverGold = useServerActiveSignals('gold');
     const displaySignals = useMemo(
-        () => mergeServerSignals(signals, serverGold.records),
+        () => mergeFreshServerSignals(signals, serverGold.records),
         [signals, serverGold.records]
     );
 
