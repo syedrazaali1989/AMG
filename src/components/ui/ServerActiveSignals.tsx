@@ -1,17 +1,41 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import {
+    MarketType,
+    SignalType,
+    SignalStatus,
+    Timeframe,
+    type Signal,
+    type SignalDirection,
+} from '@/lib/signals/types';
 
-// Server-side active signals, read from /api/history. The dashboard's own
-// lists are per-browser (localStorage) and only ever show signals this
-// browser generated while the app was open. The server watcher runs 24/7
-// and records every signal it sees in Redis — those live here, and this
-// section is the only place in the app that shows them.
+// Server-side active signals, read from /api/history.
 //
-// Refreshes every 60s on the dashboard. History not configured (or the
-// fetch failing before any data arrives) hides the section instead of
-// breaking the page; a later failure keeps the last good data.
-type ServerActiveSignal = {
+// The dashboard's and the engine pages' own lists are per-browser
+// (localStorage) and only ever show signals this browser generated while
+// the app was open. The server watcher runs 24/7 and records every signal
+// it sees in Redis — those records are the "server" signals. Each engine
+// page merges its own engine's server records into the list it already
+// shows (client signals first, server records after), deduped by
+// engine+pair+direction so the same setup never appears twice — the server
+// record wins, its first-seen entry/SL/TP are canonical. Server-sourced
+// cards carry a "Server" tag (see SignalCard).
+//
+// There is deliberately NO separate "Server Active" section anywhere:
+// the signals appear on their own engine's page, inline with the rest.
+//
+// NOTE: there is no server source for Scalping V2 — the history store
+// records standard, on-chain, scalping and gold only, so no V2 page
+// uses this hook.
+//
+// Refreshes every 60s. History not configured (or the fetch failing)
+// yields an empty list — never a crash, and the page falls back to its
+// client-side signals alone.
+
+export type ServerEngine = 'standard' | 'onchain' | 'gold';
+
+export type ServerActiveRecord = {
     id: string;
     pair: string;
     direction: string;
@@ -23,32 +47,75 @@ type ServerActiveSignal = {
     takeProfit1?: number;
     takeProfit2?: number;
     takeProfit3?: number;
+    confidence?: number;
+    timestamp?: string;
+    currentPrice?: number;
+    marketType?: string;
+    signalType?: string;
+    timeframe?: string;
+    rsi?: number;
     isGold?: boolean;
     isScalping?: boolean;
 };
 
-function engineLabel(signal: ServerActiveSignal): string {
-    const engine = (signal.engine || '').toLowerCase();
-    if (engine === 'onchain' || signal.id.startsWith('ONCHAIN')) return 'On-Chain';
-    if (engine === 'gold' || signal.isGold) return 'Gold';
-    if (engine === 'scalping' || signal.isScalping) return 'Scalping';
-    return 'Standard';
+function directionKey(direction: string): 'LONG' | 'SHORT' {
+    return direction === 'BUY' || direction === 'LONG' ? 'LONG' : 'SHORT';
 }
 
-function formatPrice(value?: number): string {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-    return value.toLocaleString('en-US', { maximumFractionDigits: 6 });
+function setupKey(pair: string, direction: string): string {
+    return `${pair}::${directionKey(direction)}`;
 }
 
-function formatIssuedAt(issuedAt: string): string {
-    const date = new Date(issuedAt);
-    if (Number.isNaN(date.getTime())) return issuedAt;
-    return date.toLocaleString();
+/** Convert one server history record into a card-ready Signal. */
+export function serverRecordToSignal(record: ServerActiveRecord): Signal {
+    return {
+        id: record.id,
+        marketType: (record.marketType as MarketType | undefined) ?? MarketType.CRYPTO,
+        signalType: (record.signalType as SignalType | undefined) ?? SignalType.FUTURE,
+        direction: record.direction as SignalDirection,
+        status: SignalStatus.ACTIVE,
+        pair: record.pair,
+        entryPrice: record.entryPrice ?? 0,
+        currentPrice: record.currentPrice ?? record.entryPrice ?? 0,
+        stopLoss: record.stopLoss ?? 0,
+        takeProfit: record.takeProfit ?? record.takeProfit3 ?? 0,
+        takeProfit1: record.takeProfit1,
+        takeProfit2: record.takeProfit2,
+        takeProfit3: record.takeProfit3,
+        confidence: record.confidence ?? 0,
+        timestamp: new Date(record.issuedAt),
+        timeframe: (record.timeframe as Timeframe | undefined) ?? Timeframe.ONE_HOUR,
+        rsi: record.rsi,
+        isGold: record.isGold,
+        isScalping: record.isScalping,
+        isServer: true,
+    };
 }
 
-export function ServerActiveSignals() {
-    const [active, setActive] = useState<ServerActiveSignal[] | null>(null);
-    const [loadError, setLoadError] = useState(false);
+/**
+ * Drop client signals whose setup already has a server record — the
+ * server record is shown once, with canonical first-seen levels.
+ */
+export function dedupeClientSignals(client: Signal[], server: ServerActiveRecord[]): Signal[] {
+    if (server.length === 0) return client;
+    const serverSetups = new Set(server.map(s => setupKey(s.pair, s.direction)));
+    return client.filter(s => !serverSetups.has(setupKey(s.pair, s.direction)));
+}
+
+/** Client signals (deduped) + server records as cards, server records last. */
+export function mergeServerSignals(client: Signal[], server: ServerActiveRecord[]): Signal[] {
+    return [...dedupeClientSignals(client, server), ...server.map(serverRecordToSignal)];
+}
+
+/** Fetch this engine's still-open server records, refreshed every 60s. */
+export function useServerActiveSignals(engine: ServerEngine): {
+    records: ServerActiveRecord[];
+    configured: boolean;
+    error: boolean;
+} {
+    const [records, setRecords] = useState<ServerActiveRecord[]>([]);
+    const [configured, setConfigured] = useState(false);
+    const [error, setError] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -59,23 +126,30 @@ export function ServerActiveSignals() {
                 if (!response.ok) throw new Error(`History request failed: ${response.status}`);
                 const data = await response.json();
                 if (cancelled) return;
-                // Not configured (or an unexpected shape): hide the section.
                 if (!data || data.configured === false || !Array.isArray(data.active)) {
-                    setActive(null);
+                    setConfigured(false);
                     return;
                 }
-                const seen = new Set<string>();
-                const unique = (data.active as ServerActiveSignal[]).filter(s => {
-                    if (!s || typeof s.id !== 'string' || seen.has(s.id)) return false;
-                    seen.add(s.id);
-                    return true;
+                setConfigured(true);
+                const mine = (data.active as ServerActiveRecord[]).filter(rec => {
+                    if (!rec || typeof rec.id !== 'string') return false;
+                    const token = (rec.engine || '').toLowerCase();
+                    if (engine === 'onchain') return token === 'onchain' || rec.id.startsWith('ONCHAIN');
+                    return token === engine;
                 });
-                setActive(unique);
-                setLoadError(false);
-            } catch (error) {
+                const seen = new Set<string>();
+                setRecords(
+                    mine.filter(rec => {
+                        if (seen.has(rec.id)) return false;
+                        seen.add(rec.id);
+                        return true;
+                    })
+                );
+                setError(false);
+            } catch (err) {
                 if (cancelled) return;
-                console.error('Server active signals load failed:', error);
-                setLoadError(true);
+                console.error('Server active signals load failed:', err);
+                setError(true);
             }
         };
 
@@ -85,82 +159,7 @@ export function ServerActiveSignals() {
             cancelled = true;
             clearInterval(interval);
         };
-    }, []);
+    }, [engine]);
 
-    // Not loaded yet, or history not configured: no section at all.
-    if (active === null && !loadError) return null;
-
-    return (
-        <section className="mt-10">
-            <h2 className="text-xl md:text-2xl font-bold mb-1">
-                Server Active Signals{active !== null ? ` (${active.length})` : ''}
-            </h2>
-            <p className="text-sm text-muted-foreground mb-4">
-                Ye signals server par active hain — app ki apni (browser) list se alag.
-            </p>
-
-            {loadError && active === null ? (
-                <div className="glass rounded-lg p-6 text-center text-sm text-muted-foreground">
-                    Server signals abhi load nahi ho sake — thodi der mein dobara try karein.
-                </div>
-            ) : active !== null && active.length === 0 ? (
-                <div className="glass rounded-lg p-6 text-center text-sm text-muted-foreground">
-                    No server active signals right now
-                </div>
-            ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {(active ?? []).map(signal => {
-                        const isLong = signal.direction === 'LONG' || signal.direction === 'BUY';
-                        return (
-                            <div key={signal.id} className="glass rounded-xl p-4">
-                                <div className="flex items-center justify-between gap-2 mb-3">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <span className="font-bold truncate">{signal.pair}</span>
-                                        <span
-                                            className={`shrink-0 px-2 py-0.5 rounded text-xs font-bold border ${
-                                                isLong
-                                                    ? 'text-green-400 border-green-500/50 bg-green-500/10'
-                                                    : 'text-red-400 border-red-500/50 bg-red-500/10'
-                                            }`}
-                                        >
-                                            {isLong ? 'LONG' : 'SHORT'}
-                                        </span>
-                                    </div>
-                                    <span className="shrink-0 px-2 py-0.5 rounded text-xs font-bold bg-primary/10 text-primary border border-primary/30">
-                                        {engineLabel(signal)}
-                                    </span>
-                                </div>
-                                <div className="grid grid-cols-3 gap-2 text-sm">
-                                    <div>
-                                        <div className="text-xs text-muted-foreground">Entry</div>
-                                        <div className="font-bold">{formatPrice(signal.entryPrice)}</div>
-                                    </div>
-                                    <div>
-                                        <div className="text-xs text-muted-foreground">Stop Loss</div>
-                                        <div className="font-bold text-red-400">{formatPrice(signal.stopLoss)}</div>
-                                    </div>
-                                    <div>
-                                        <div className="text-xs text-muted-foreground">TP1</div>
-                                        <div className="font-bold text-green-400">{formatPrice(signal.takeProfit1 ?? signal.takeProfit)}</div>
-                                    </div>
-                                    <div>
-                                        <div className="text-xs text-muted-foreground">TP2</div>
-                                        <div className="font-bold text-green-400">{formatPrice(signal.takeProfit2)}</div>
-                                    </div>
-                                    <div>
-                                        <div className="text-xs text-muted-foreground">TP3</div>
-                                        <div className="font-bold text-green-400">{formatPrice(signal.takeProfit3 ?? signal.takeProfit)}</div>
-                                    </div>
-                                    <div>
-                                        <div className="text-xs text-muted-foreground">Issued</div>
-                                        <div className="font-bold text-xs leading-5">{formatIssuedAt(signal.issuedAt)}</div>
-                                    </div>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
-        </section>
-    );
+    return { records, configured, error };
 }

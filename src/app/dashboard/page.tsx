@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Navbar } from '@/components/layout/Navbar';
 import { SignalList } from '@/components/ui/SignalList';
 import { StatsCard } from '@/components/ui/StatsCard';
 import { MessageBox, useMessages } from '@/components/ui/MessageBox';
 import { SignalNotifications, SignalNotification } from '@/components/ui/SignalNotifications';
 import { BingXPanel } from '@/components/ui/BingXPanel';
-import { ServerActiveSignals } from '@/components/ui/ServerActiveSignals';
+import { useServerActiveSignals, mergeServerSignals } from '@/components/ui/ServerActiveSignals';
 import { Signal, SignalType, MarketType, SignalStatus } from '@/lib/signals/types';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { MarketDataManager } from '@/lib/signals/marketData';
@@ -50,6 +50,16 @@ export default function DashboardPage() {
     }, []);
 const [notifications, setNotifications] = useState<SignalNotification[]>([]);
 const { messages, dismissMessage, showSuccess, showInfo } = useMessages();
+
+// Server-side active Standard signals (Redis history), merged into the
+// list below — no separate section. Deduped by setup: when this browser
+// generated the same setup, only the server record shows (canonical
+// first-seen entry/SL/TP), tagged "Server" on its card.
+const serverStandard = useServerActiveSignals('standard');
+const displaySignals = useMemo(
+    () => mergeServerSignals(signals, serverStandard.records),
+    [signals, serverStandard.records]
+);
 
 const handleDismissNotification = useCallback((id: string) => {
     setNotifications(prev => prev.filter(n => n.id !== id));
@@ -259,7 +269,8 @@ const signalsForStats = selectedType ? signals.filter(signal =>
 ) : [];
 
 // Apply direction filter to stats as well (so Total Signals reflects filter)
-const stats = SignalGenerator.calculateAccuracy(signals);
+// Stats cover the list actually shown, server records included.
+const stats = SignalGenerator.calculateAccuracy(displaySignals);
 
 return (
     <div className="min-h-screen bg-background">
@@ -352,14 +363,7 @@ return (
                             </div>
                         </div>
                     ) : (
-                        <>
-                            <SignalList signals={signals} showCharts showFilters={false} />
-                            {/* Server-side active signals (Redis history): the
-                                app's own lists above are per-browser and never
-                                see signals the server watcher recorded while
-                                this browser was closed. */}
-                            <ServerActiveSignals />
-                        </>
+                        <SignalList signals={displaySignals} showCharts showFilters={false} />
                     )}
                 </>
             )}

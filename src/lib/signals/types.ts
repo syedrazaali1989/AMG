@@ -255,6 +255,11 @@ export interface Signal {
   // filters its history on it).
   isGold?: boolean;
 
+  // Set by the engine pages for signals read from the server-side
+  // history (/api/history active records). Rendered with a "Server" tag
+  // on the card; the app's own (browser-generated) signals never set it.
+  isServer?: boolean;
+
   // ============================================
   // PREDICTIVE AI FIELDS
   // ============================================
