@@ -7,6 +7,7 @@ import { StatsCard } from '@/components/ui/StatsCard';
 import { MessageBox, useMessages } from '@/components/ui/MessageBox';
 import { SignalNotifications, SignalNotification } from '@/components/ui/SignalNotifications';
 import { BingXPanel } from '@/components/ui/BingXPanel';
+import { ServerActiveSignals } from '@/components/ui/ServerActiveSignals';
 import { Signal, SignalType, MarketType, SignalStatus } from '@/lib/signals/types';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { MarketDataManager } from '@/lib/signals/marketData';
@@ -351,7 +352,14 @@ return (
                             </div>
                         </div>
                     ) : (
-                        <SignalList signals={signals} showCharts showFilters={false} />
+                        <>
+                            <SignalList signals={signals} showCharts showFilters={false} />
+                            {/* Server-side active signals (Redis history): the
+                                app's own lists above are per-browser and never
+                                see signals the server watcher recorded while
+                                this browser was closed. */}
+                            <ServerActiveSignals />
+                        </>
                     )}
                 </>
             )}
