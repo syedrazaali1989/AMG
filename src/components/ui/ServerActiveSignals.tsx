@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     MarketType,
     SignalType,
@@ -32,6 +32,19 @@ import {
 // Refreshes every 60s. History not configured (or the fetch failing)
 // yields an empty list — never a crash, and the page falls back to its
 // client-side signals alone.
+//
+// P/L badge: the snapshot's currentPrice/profitLoss are frozen at
+// first-seen (profitLoss 0), so the card badge — which renders only when
+// profitLossPercentage is set — would never show. The hook therefore
+// refreshes the live mark (currentPrice/profitLoss/profitLossPercentage)
+// from /api/binance/prices every 30s, using the same live-mark formula
+// SignalGenerator.updateSignal uses for client cards (LONG: price-entry,
+// SHORT: entry-price). Only the mark is refreshed — never status, TP
+// flags, or levels; those stay the server record's.
+//
+// Only CURRENT records reach the pages: expired actives are dropped
+// (expiresAt, falling back to validUntil) — the store never moves them
+// to resolved, so the display layer filters them. See isStillValid.
 
 export type ServerEngine = 'standard' | 'onchain' | 'gold';
 
@@ -49,7 +62,15 @@ export type ServerActiveRecord = {
     takeProfit3?: number;
     confidence?: number;
     timestamp?: string;
+    // Validity window (ISO strings). The store never moves expired
+    // actives to resolved, so the display layer filters on these.
+    expiresAt?: string;
+    validUntil?: string;
     currentPrice?: number;
+    // Live P/L mark, refreshed by the hook from live prices — the
+    // snapshot's own values are frozen at first-seen (profitLoss 0).
+    profitLoss?: number;
+    profitLossPercentage?: number;
     marketType?: string;
     signalType?: string;
     timeframe?: string;
@@ -64,6 +85,45 @@ function directionKey(direction: string): 'LONG' | 'SHORT' {
 
 function setupKey(pair: string, direction: string): string {
     return `${pair}::${directionKey(direction)}`;
+}
+
+/** Binance symbol for a server record's pair (gold records price on PAXG). */
+function liveSymbolFor(record: ServerActiveRecord): string | null {
+    if ((record.engine || '').toLowerCase() === 'gold') return 'PAXGUSDT';
+    const symbol = (record.pair || '').replace('/', '').replace(/[^A-Za-z0-9]/g, '');
+    return symbol || null;
+}
+
+/**
+ * Live P/L mark at a price — the same formula SignalGenerator.updateSignal
+ * uses for client cards (LONG: price-entry, SHORT: entry-price).
+ * Returns null when there is no usable entry or price.
+ */
+function liveMark(record: ServerActiveRecord, price: number): {
+    currentPrice: number;
+    profitLoss: number;
+    profitLossPercentage: number;
+} | null {
+    const entry = record.entryPrice ?? 0;
+    if (!(entry > 0) || !Number.isFinite(price) || price <= 0) return null;
+    const profitLoss = directionKey(record.direction) === 'LONG' ? price - entry : entry - price;
+    return { currentPrice: price, profitLoss, profitLossPercentage: (profitLoss / entry) * 100 };
+}
+
+/**
+ * A server record is current only while its validity window is open.
+ * The store/watcher never moves expired actives to resolved (they stay
+ * status ACTIVE in Redis), so without this the pages would list
+ * days-old setups as active. expiresAt wins; validUntil is only the
+ * fallback when expiresAt is missing. Records with no validity window
+ * at all are kept (old formats).
+ */
+function isStillValid(record: ServerActiveRecord): boolean {
+    const until = record.expiresAt ?? record.validUntil;
+    if (!until) return true;
+    const ms = new Date(until).getTime();
+    if (Number.isNaN(ms)) return true;
+    return ms > Date.now();
 }
 
 /** Convert one server history record into a card-ready Signal. */
@@ -86,6 +146,8 @@ export function serverRecordToSignal(record: ServerActiveRecord): Signal {
         timestamp: new Date(record.issuedAt),
         timeframe: (record.timeframe as Timeframe | undefined) ?? Timeframe.ONE_HOUR,
         rsi: record.rsi,
+        profitLoss: record.profitLoss,
+        profitLossPercentage: record.profitLossPercentage,
         isGold: record.isGold,
         isScalping: record.isScalping,
         isServer: true,
@@ -102,9 +164,12 @@ export function dedupeClientSignals(client: Signal[], server: ServerActiveRecord
     return client.filter(s => !serverSetups.has(setupKey(s.pair, s.direction)));
 }
 
-/** Client signals (deduped) + server records as cards, server records last. */
+/** Client signals (deduped) + server records as cards, server records last.
+    Expired server records never reach the list — and never suppress the
+    client signal for the same setup (dedupe runs on the valid set only). */
 export function mergeServerSignals(client: Signal[], server: ServerActiveRecord[]): Signal[] {
-    return [...dedupeClientSignals(client, server), ...server.map(serverRecordToSignal)];
+    const valid = server.filter(isStillValid);
+    return [...dedupeClientSignals(client, valid), ...valid.map(serverRecordToSignal)];
 }
 
 /** Fetch this engine's still-open server records, refreshed every 60s. */
@@ -116,6 +181,40 @@ export function useServerActiveSignals(engine: ServerEngine): {
     const [records, setRecords] = useState<ServerActiveRecord[]>([]);
     const [configured, setConfigured] = useState(false);
     const [error, setError] = useState(false);
+
+    // Last bulk price map, kept so a history refetch can mark fresh
+    // records immediately instead of waiting for the next live tick.
+    const livePricesRef = useRef<Map<string, number>>(new Map());
+
+    // Refresh the live P/L mark (and the card's current price) for every
+    // record from one bulk /api/binance/prices fetch — the same endpoint
+    // the dashboard's own price updater uses. Mark only: status, TP
+    // flags and levels are never touched here. Failures keep last known
+    // values; the list itself is never blanked by this.
+    const refreshLiveMarks = useCallback(async () => {
+        try {
+            const response = await fetch('/api/binance/prices', { signal: AbortSignal.timeout(8000) });
+            if (!response.ok) return;
+            const data = await response.json();
+            const prices = new Map<string, number>();
+            for (const [symbol, price] of Object.entries(data.prices ?? {})) {
+                const n = Number(price);
+                if (Number.isFinite(n)) prices.set(symbol, n);
+            }
+            if (prices.size === 0) return;
+            livePricesRef.current = prices;
+            setRecords(prev =>
+                prev.map(rec => {
+                    const symbol = liveSymbolFor(rec);
+                    const price = symbol ? prices.get(symbol) : undefined;
+                    const mark = price !== undefined ? liveMark(rec, price) : null;
+                    return mark ? { ...rec, ...mark } : rec;
+                })
+            );
+        } catch {
+            // Keep last known marks on a failed price fetch.
+        }
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -133,19 +232,45 @@ export function useServerActiveSignals(engine: ServerEngine): {
                 setConfigured(true);
                 const mine = (data.active as ServerActiveRecord[]).filter(rec => {
                     if (!rec || typeof rec.id !== 'string') return false;
+                    // Only still-valid (current) records reach the pages —
+                    // expired actives are never moved to resolved by the
+                    // store, so the display layer drops them here.
+                    if (!isStillValid(rec)) return false;
                     const token = (rec.engine || '').toLowerCase();
                     if (engine === 'onchain') return token === 'onchain' || rec.id.startsWith('ONCHAIN');
                     return token === engine;
                 });
                 const seen = new Set<string>();
-                setRecords(
-                    mine.filter(rec => {
-                        if (seen.has(rec.id)) return false;
-                        seen.add(rec.id);
-                        return true;
-                    })
-                );
+                const fresh = mine.filter(rec => {
+                    if (seen.has(rec.id)) return false;
+                    seen.add(rec.id);
+                    return true;
+                });
+                // Keep the live mark for records still present: the
+                // snapshot's currentPrice/profitLoss are frozen at
+                // first-seen (profitLoss 0), so re-applying them would
+                // blank the badge until the next live tick. Records with
+                // no live mark yet get one from the last fetched prices.
+                setRecords(prev => {
+                    const prevById = new Map(prev.map(r => [r.id, r]));
+                    return fresh.map(rec => {
+                        const old = prevById.get(rec.id);
+                        if (old && old.profitLossPercentage !== undefined) {
+                            return {
+                                ...rec,
+                                currentPrice: old.currentPrice ?? rec.currentPrice,
+                                profitLoss: old.profitLoss,
+                                profitLossPercentage: old.profitLossPercentage,
+                            };
+                        }
+                        const symbol = liveSymbolFor(rec);
+                        const price = symbol ? livePricesRef.current.get(symbol) : undefined;
+                        const mark = price !== undefined ? liveMark(rec, price) : null;
+                        return mark ? { ...rec, ...mark } : rec;
+                    });
+                });
                 setError(false);
+                void refreshLiveMarks();
             } catch (err) {
                 if (cancelled) return;
                 console.error('Server active signals load failed:', err);
@@ -159,7 +284,16 @@ export function useServerActiveSignals(engine: ServerEngine): {
             cancelled = true;
             clearInterval(interval);
         };
-    }, [engine]);
+    }, [engine, refreshLiveMarks]);
+
+    // Live P/L mark refresh (30s, same cadence as the on-chain/gold
+    // pages' own price polling). refreshLiveMarks is useCallback-stable,
+    // so this effect is not re-created every render.
+    useEffect(() => {
+        void refreshLiveMarks();
+        const interval = setInterval(refreshLiveMarks, 30000);
+        return () => clearInterval(interval);
+    }, [refreshLiveMarks]);
 
     return { records, configured, error };
 }
