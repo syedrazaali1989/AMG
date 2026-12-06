@@ -52,7 +52,7 @@ export type KlineFetcher = (symbol: string, interval: '1h' | '5m') => Promise<Kl
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const FIVE_MIN_MS = 5 * 60 * 1000;
-const KLINE_LIMIT = 1000; // ~41 days of 1H candles, ~3.5 days of 5m; expiries are <= 48h
+const KLINE_LIMIT = 1000; // ~41 days of 1H candles, ~3.5 days of 5m; expiries are <= 72h (gold)
 
 export function hourFloorMs(ms: number): number {
     return Math.floor(ms / ONE_HOUR_MS) * ONE_HOUR_MS;
@@ -127,7 +127,11 @@ export function resolveOutcome(rec: HistoryRecord, klines: Kline[], nowMs: numbe
     const tp2 = sig.takeProfit2 ?? sig.takeProfit;
     const tp3 = sig.takeProfit3 ?? sig.takeProfit;
     const issuedMs = new Date(rec.issuedAt).getTime();
-    const expiresMs = sig.expiresAt ? new Date(sig.expiresAt).getTime() : issuedMs + 48 * ONE_HOUR_MS;
+    // Fallback when a record carries no expiresAt (old formats):
+    // match each engine's own expiry — Standard / On-Chain 24h (owner
+    // decision 2026-12-07), Gold 72h, anything else keeps the old 48h.
+    const fallbackHours = rec.engine === 'gold' ? 72 : rec.engine === 'standard' || rec.engine === 'onchain' ? 24 : 48;
+    const expiresMs = sig.expiresAt ? new Date(sig.expiresAt).getTime() : issuedMs + fallbackHours * ONE_HOUR_MS;
 
     let tp1Hit = Boolean(sig.tp1Hit);
     let tp2Hit = Boolean(sig.tp2Hit);

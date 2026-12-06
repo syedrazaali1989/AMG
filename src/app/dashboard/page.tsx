@@ -7,7 +7,7 @@ import { StatsCard } from '@/components/ui/StatsCard';
 import { MessageBox, useMessages } from '@/components/ui/MessageBox';
 import { SignalNotifications, SignalNotification } from '@/components/ui/SignalNotifications';
 import { BingXPanel } from '@/components/ui/BingXPanel';
-import { useServerActiveSignals, mergeServerSignals } from '@/components/ui/ServerActiveSignals';
+import { useServerActiveSignals, mergeFreshServerSignals } from '@/components/ui/ServerActiveSignals';
 import { Signal, SignalType, MarketType, SignalStatus } from '@/lib/signals/types';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { MarketDataManager } from '@/lib/signals/marketData';
@@ -54,10 +54,12 @@ const { messages, dismissMessage, showSuccess, showInfo } = useMessages();
 // Server-side active Standard signals (Redis history), merged into the
 // list below — no separate section. Deduped by setup: when this browser
 // generated the same setup, only the server record shows (canonical
-// first-seen entry/SL/TP), tagged "Server" on its card.
+// first-seen entry/SL/TP), tagged "Server" on its card. FRESH only
+// (issued within the last 6h — see FRESH_WINDOW_HOURS): older
+// still-running records live on the /running page, not here.
 const serverStandard = useServerActiveSignals('standard');
 const displaySignals = useMemo(
-    () => mergeServerSignals(signals, serverStandard.records),
+    () => mergeFreshServerSignals(signals, serverStandard.records),
     [signals, serverStandard.records]
 );
 

@@ -41,7 +41,7 @@ import type { ResolveSummary } from '@/lib/history/resolve';
  *   gold:        engine + pair + side + signal-bar time embedded in
  *                the engine's own deterministic signal id
  *   onchain:     engine + pair + side + FIRST-SEEN 1H bar (same
- *                mechanism, TTL = the 48h expiry). The BTC leg is the
+ *                mechanism, TTL = the 24h expiry). The BTC leg is the
  *                standard core verbatim, so it is dropped when the
  *                Standard engine already covers the same pair + side +
  *                bar in the same pass — it never double-notifies.
@@ -58,7 +58,7 @@ const OPPORTUNISTIC_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes
 /** First-seen anchors: push:firstseen:<engine>:<pair>:<direction> -> bar ISO. */
 const FIRSTSEEN_PREFIX = 'push:firstseen:';
 /** First-seen TTLs match the signal expiry of each engine. */
-const ONCHAIN_FIRSTSEEN_TTL_SEC = 48 * 60 * 60; // 48h
+const ONCHAIN_FIRSTSEEN_TTL_SEC = 24 * 60 * 60; // 24h — matches the on-chain signal expiry (owner decision 2026-12-07)
 
 /** Human-readable engine label for notification titles, e.g. "Standard Signal: BTC/USDT SHORT". */
 const ENGINE_LABELS: Record<string, string> = {
