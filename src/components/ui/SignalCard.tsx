@@ -88,6 +88,11 @@ export function SignalCard({ signal, onClick, showChart = false }: SignalCardPro
                                 <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground uppercase tracking-wider">
                                     {signal.marketType}
                                 </span>
+                                {signal.isServer && (
+                                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-primary/15 text-primary uppercase tracking-wider border border-primary/30">
+                                        Server
+                                    </span>
+                                )}
                             </div>
 
                             {/* Exchange Availability Badges */}

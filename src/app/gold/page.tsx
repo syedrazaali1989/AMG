@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Navbar } from '@/components/layout/Navbar';
 import { SignalList } from '@/components/ui/SignalList';
 import { StatsCard } from '@/components/ui/StatsCard';
@@ -9,6 +9,7 @@ import { SignalManager } from '@/lib/services/signalManager';
 import { SignalCatchup } from '@/lib/services/signalCatchup';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { fetchBinancePrice } from '@/lib/utils/binancePrices';
+import { useServerActiveSignals, mergeServerSignals } from '@/components/ui/ServerActiveSignals';
 import { TrendingUp, Activity, Award, Coins, RefreshCw } from 'lucide-react';
 
 // The gold engine prices on PAXG/USDT (Binance spot). Signal cards show
@@ -39,6 +40,16 @@ export default function GoldPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [dataUnavailable, setDataUnavailable] = useState(false);
     const [lastScan, setLastScan] = useState<string | null>(null);
+
+    // Server-side active Gold signals (Redis history), merged into the
+    // list below — no separate section. Deduped by setup: when this browser
+    // generated the same setup, only the server record shows (canonical
+    // first-seen entry/SL/TP), tagged "Server" on its card.
+    const serverGold = useServerActiveSignals('gold');
+    const displaySignals = useMemo(
+        () => mergeServerSignals(signals, serverGold.records),
+        [signals, serverGold.records]
+    );
 
     const loadStored = useCallback(() => {
         setSignals(SignalManager.getActiveSignals('gold'));
@@ -125,7 +136,7 @@ export default function GoldPage() {
     const winRate = wins + losses > 0 ? (wins / (wins + losses)) * 100 : 0;
 
     const stats = {
-        active: signals.length,
+        active: displaySignals.length,
         issuedThisScan,
         completed: history.length,
         winRate
@@ -180,12 +191,12 @@ export default function GoldPage() {
                             </div>
                         </div>
                     </div>
-                ) : isLoading && signals.length === 0 ? (
+                ) : isLoading && displaySignals.length === 0 ? (
                     <div className="text-center py-12">
                         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-yellow-400 mx-auto mb-4"></div>
                         <p className="text-muted-foreground">Evaluating gold...</p>
                     </div>
-                ) : signals.length === 0 ? (
+                ) : displaySignals.length === 0 ? (
                     <div className="glass rounded-lg p-12 text-center mb-8">
                         <div className="text-xl font-bold mb-2">No gold signal right now</div>
                         <div className="text-muted-foreground">
@@ -196,7 +207,7 @@ export default function GoldPage() {
                     </div>
                 ) : (
                     <div className="mb-8">
-                        <SignalList signals={signals} showCharts />
+                        <SignalList signals={displaySignals} showCharts />
                     </div>
                 )}
 
