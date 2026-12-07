@@ -8,7 +8,7 @@ import { MessageBox, useMessages } from '@/components/ui/MessageBox';
 import { SignalNotifications, SignalNotification } from '@/components/ui/SignalNotifications';
 import { BingXPanel } from '@/components/ui/BingXPanel';
 import { useServerActiveSignals, mergeFreshServerSignals } from '@/components/ui/ServerActiveSignals';
-import { Signal, SignalType, MarketType, SignalStatus } from '@/lib/signals/types';
+import { Signal, MarketType, SignalStatus } from '@/lib/signals/types';
 import { SignalGenerator } from '@/lib/signals/generator';
 import { MarketDataManager } from '@/lib/signals/marketData';
 import { SignalManager } from '@/lib/services/signalManager';
@@ -18,17 +18,17 @@ import { motion } from 'framer-motion';
 
 export default function DashboardPage() {
     const [signals, setSignals] = useState<Signal[]>([]);
-    const [isLoading, setIsLoading] = useState(false);
     const [dataUnavailable, setDataUnavailable] = useState(false);
     const [loadingProgress, setLoadingProgress] = useState(0); // 0-100
-    const [loadingStatus, setLoadingStatus] = useState('Initializing...'); // Status message
-    // Crypto (futures) is the default market, so signal generation
-    // starts on page load — no market click is needed to see signals.
-    // The button below re-selects the market and regenerates.
-    const [selectedMarket, setSelectedMarket] = useState<'CRYPTO' | 'FOREX' | null>('CRYPTO');
-    // Futures only: the site serves no spot signals, so there is no
-    // type selector. CRYPTO defaults to FUTURE directly.
-    const [selectedType, setSelectedType] = useState<'FUTURE' | null>('FUTURE');
+    const [loadingStatus, setLoadingStatus] = useState('Signals load ho rahe hain…'); // Status message
+    // Crypto/Futures are FIXED — the site is crypto-only, futures-only,
+    // so there is no market/type selector on this page at all (removed
+    // on owner order 2026-12-07) and generation starts on page load.
+    // True once the first stored-signals read has run on mount. The
+    // loading panel shows until this AND the first server-signals fetch
+    // have both settled — before that the page cannot tell whether any
+    // signals exist, so it must not render a blank list.
+    const [clientReady, setClientReady] = useState(false);
 
     // Auto-migrate old signals to new SignalManager format
     useEffect(() => {
@@ -95,29 +95,24 @@ useEffect(() => {
     };
 
     loadSignals();
+    setClientReady(true);
     const interval = setInterval(loadSignals, 1000);
     return () => clearInterval(interval);
 }, []);
 
-// AUTO-START: Crypto/Futures are the default, so generation starts
-// on page load and signals appear without any click. Re-runs if the
-// user re-selects the market via the button below.
+// AUTO-START: Crypto/Futures are fixed, so generation starts on page
+// load and signals appear without any click.
 useEffect(() => {
-    if (!selectedMarket || !selectedType) return;
-
     console.log('🚀 Starting automatic signal generation...');
 
     // ALWAYS start auto-generation (generates signals immediately + schedules future ones)
     AutoGenerator.startAutoGeneration('standard', {
-        market: selectedMarket,
-        signalType: selectedType,
+        market: 'CRYPTO',
+        signalType: 'FUTURE',
         enabled: true
     });
 
-}, [selectedMarket, selectedType]); // Run when market/type changes
-
-// Only auto-adjust directions when type changes, don't auto-load signals
-// Signals will only load when user explicitly selects the trading type
+}, []); // Once, on mount — there is no market selector anymore
 
 
 // Define updateSignalPrices function BEFORE useEffect that uses it
@@ -265,14 +260,23 @@ useEffect(() => {
     };
 }, [signals.length, updateSignalPrices]);
 
-// Filter signals by selected type for accurate stats (futures only)
-const signalsForStats = selectedType ? signals.filter(signal =>
-    signal.signalType === SignalType.FUTURE
-) : [];
-
 // Apply direction filter to stats as well (so Total Signals reflects filter)
 // Stats cover the list actually shown, server records included.
 const stats = SignalGenerator.calculateAccuracy(displaySignals);
+
+// Real loading state (owner order 2026-12-07): the panel shows while
+// the first stored-signals read AND the first server-signals fetch are
+// still pending. Before both settle the page cannot tell whether any
+// signals exist, so it must not render a blank list. The progress bar
+// creeps toward 90% while waiting so it never looks stuck at 0% —
+// it is not a measured download, the fetch has no progress.
+const isInitialLoading = !clientReady || serverStandard.loading;
+useEffect(() => {
+    if (!isInitialLoading) return;
+    setLoadingStatus('Signals load ho rahe hain…');
+    const id = setInterval(() => setLoadingProgress(p => Math.min(90, p + 8)), 250);
+    return () => clearInterval(id);
+}, [isInitialLoading]);
 
 return (
     <div className="min-h-screen bg-background">
@@ -280,29 +284,6 @@ return (
         <MessageBox messages={messages} onDismiss={dismissMessage} />
 
         <div className="container mx-auto px-4 py-8">
-            <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="mb-8">
-                <div className="flex flex-col gap-6">
-                    {/* Market selector — Crypto is the default; the button
-                        re-selects / regenerates, it is not required to see signals */}
-                    <div>
-                        <p className="text-sm text-muted-foreground mb-2">Market</p>
-                        <div className="glass rounded-lg p-1 w-fit">
-                            <button
-                                onClick={() => {
-                                    setSelectedMarket('CRYPTO');
-                                    setSelectedType('FUTURE');
-                                    setSignals([]);
-                                    setIsLoading(false);
-                                }}
-                                className="px-6 py-3 rounded-lg font-bold bg-gradient-primary text-white shadow-lg"
-                            >
-                                Cryptocurrency (Real-time Prices)
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </motion.div>
-
             {/* BingX connection: balance + open positions (read-only until
                 keys are configured on the server) */}
             <BingXPanel />
@@ -324,15 +305,7 @@ return (
                 />
             </div>
 
-            {/* Show placeholder if no market selected */}
-            {!selectedMarket ? (
-                <div className="glass rounded-lg p-12 text-center">
-                    <div className="space-y-4">
-                        <div className="text-2xl font-bold text-gradient">Welcome to AMG Trading</div>
-                        <div className="text-muted-foreground">Please select a market to get started</div>
-                    </div>
-                </div>
-            ) : isLoading ? (
+            {isInitialLoading ? (
                 <div className="glass rounded-lg p-12 text-center">
                     <div className="space-y-4">
                         <div className="text-muted-foreground font-medium">{loadingStatus}</div>
@@ -352,22 +325,36 @@ return (
                         </div>
                     </div>
                 </div>
-            ) : (
-                <>
-                    {dataUnavailable ? (
-                        <div className="glass rounded-lg p-12 text-center">
-                            <div className="space-y-4">
-                                <div className="text-2xl font-bold text-danger">Live Data Unavailable</div>
-                                <div className="text-muted-foreground">
-                                    Live market data could not be loaded, so no signals are shown.
-                                    Signals are never generated from simulated prices - please try again shortly.
-                                </div>
-                            </div>
+            ) : dataUnavailable ? (
+                <div className="glass rounded-lg p-12 text-center">
+                    <div className="space-y-4">
+                        <div className="text-2xl font-bold text-danger">Live Data Unavailable</div>
+                        <div className="text-muted-foreground">
+                            Live market data could not be loaded, so no signals are shown.
+                            Signals are never generated from simulated prices - please try again shortly.
                         </div>
-                    ) : (
-                        <SignalList signals={displaySignals} showCharts showFilters={false} />
-                    )}
-                </>
+                    </div>
+                </div>
+            ) : displaySignals.length === 0 ? (
+                <div className="glass rounded-lg p-12 text-center">
+                    <div className="space-y-4">
+                        <div className="text-2xl font-bold text-gradient">Abhi koi active signal nahi hai</div>
+                        <div className="text-muted-foreground">
+                            Naya signal aate hi yahan dikhe ga — page khula rehne dein, signals khud aa jayen ge.
+                        </div>
+                        {serverStandard.error ? (
+                            <div className="text-sm text-danger">
+                                Server se signals load nahi ho sake — dobara check ho raha hai.
+                            </div>
+                        ) : serverStandard.lastUpdated ? (
+                            <div className="text-sm text-muted-foreground">
+                                Aakhri check: {serverStandard.lastUpdated.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                            </div>
+                        ) : null}
+                    </div>
+                </div>
+            ) : (
+                <SignalList signals={displaySignals} showCharts showFilters={false} />
             )}
         </div>
 
