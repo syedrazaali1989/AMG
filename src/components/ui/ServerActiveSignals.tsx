@@ -357,15 +357,23 @@ export function groupRunningRecords(records: ServerActiveRecord[]): RunningGroup
 }
 
 /** Fetch this engine's still-open server records, refreshed every 60s.
-    Pass 'all' for the /running page (all three engines' records). */
+    Pass 'all' for the /running page (all three engines' records).
+    `loading` is true only until the FIRST fetch settles (success or
+    failure) — refreshes never set it back — so a page can show a real
+    loading state on open instead of a blank list. `lastUpdated` is
+    when the last successful fetch completed (null if none yet). */
 export function useServerActiveSignals(engine: ServerEngine | 'all'): {
     records: ServerActiveRecord[];
     configured: boolean;
     error: boolean;
+    loading: boolean;
+    lastUpdated: Date | null;
 } {
     const [records, setRecords] = useState<ServerActiveRecord[]>([]);
     const [configured, setConfigured] = useState(false);
     const [error, setError] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
     // Last bulk price map, kept so a history refetch can mark fresh
     // records immediately instead of waiting for the next live tick.
@@ -412,6 +420,7 @@ export function useServerActiveSignals(engine: ServerEngine | 'all'): {
                 if (cancelled) return;
                 if (!data || data.configured === false || !Array.isArray(data.active)) {
                     setConfigured(false);
+                    setLoading(false);
                     return;
                 }
                 setConfigured(true);
@@ -460,11 +469,14 @@ export function useServerActiveSignals(engine: ServerEngine | 'all'): {
                     });
                 });
                 setError(false);
+                setLoading(false);
+                setLastUpdated(new Date());
                 void refreshLiveMarks();
             } catch (err) {
                 if (cancelled) return;
                 console.error('Server active signals load failed:', err);
                 setError(true);
+                setLoading(false);
             }
         };
 
@@ -485,5 +497,5 @@ export function useServerActiveSignals(engine: ServerEngine | 'all'): {
         return () => clearInterval(interval);
     }, [refreshLiveMarks]);
 
-    return { records, configured, error };
+    return { records, configured, error, loading, lastUpdated };
 }
