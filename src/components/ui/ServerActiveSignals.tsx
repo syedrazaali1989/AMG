@@ -6,8 +6,15 @@ import {
     SignalType,
     SignalStatus,
     Timeframe,
+    MarketCondition,
+    TechnicalAlignment,
     type Signal,
     type SignalDirection,
+    type MLPrediction,
+    type CandlestickPattern,
+    type TimeframeAlignment,
+    type NextCandlePrediction,
+    type PredictionConsensus,
 } from '@/lib/signals/types';
 
 // Server-side active signals, read from /api/history.
@@ -65,6 +72,9 @@ export type ServerActiveRecord = {
     takeProfit1?: number;
     takeProfit2?: number;
     takeProfit3?: number;
+    tp1Hit?: boolean;
+    tp2Hit?: boolean;
+    tp3Hit?: boolean;
     confidence?: number;
     timestamp?: string;
     // Validity window (ISO strings). The store never moves expired
@@ -80,8 +90,38 @@ export type ServerActiveRecord = {
     signalType?: string;
     timeframe?: string;
     rsi?: number;
+    // Live RSI (5m closes, same source as the dashboard's own updater).
+    currentRsi?: number;
+    macdValue?: number;
+    macdSignal?: number;
     isGold?: boolean;
     isScalping?: boolean;
+    // Analysis fields, recorded with the signal by the watcher. These
+    // MUST be carried through to the card — the display components
+    // return null without them (MarketAnalysisDisplay needs
+    // marketTrend + marketAnalysis, PredictionDisplay needs
+    // nextCandlePrediction, TimeframeDisplay needs timeframeAlignment),
+    // so dropping them here used to render SERVER cards with no
+    // analysis section at all. All values are the record's own —
+    // nothing is computed or invented here.
+    marketTrend?: string;
+    riskScore?: number;
+    marketAnalysis?: string[];
+    liquidityZones?: { price: number; type: string; strength: number }[];
+    isCounterTrend?: boolean;
+    marketCondition?: string;
+    newsImpactScore?: number;
+    technicalAlignment?: string;
+    rationalePoints?: string[];
+    volumeVsAverage?: number;
+    sentimentScore?: number;
+    availableExchanges?: string[];
+    nextCandleTime?: string;
+    mlPrediction?: MLPrediction;
+    detectedPatterns?: CandlestickPattern[];
+    timeframeAlignment?: TimeframeAlignment;
+    nextCandlePrediction?: NextCandlePrediction;
+    predictionConsensus?: PredictionConsensus;
 };
 
 function directionKey(direction: string): 'LONG' | 'SHORT' {
@@ -162,20 +202,55 @@ export function serverRecordToSignal(record: ServerActiveRecord): Signal {
         pair: record.pair,
         entryPrice: record.entryPrice ?? 0,
         currentPrice: record.currentPrice ?? record.entryPrice ?? 0,
+        availableExchanges: record.availableExchanges,
         stopLoss: record.stopLoss ?? 0,
         takeProfit: record.takeProfit ?? record.takeProfit3 ?? 0,
         takeProfit1: record.takeProfit1,
         takeProfit2: record.takeProfit2,
         takeProfit3: record.takeProfit3,
+        tp1Hit: record.tp1Hit,
+        tp2Hit: record.tp2Hit,
+        tp3Hit: record.tp3Hit,
         confidence: record.confidence ?? 0,
         timestamp: new Date(record.issuedAt),
+        expiresAt: record.expiresAt ? new Date(record.expiresAt) : undefined,
+        validUntil: record.validUntil ? new Date(record.validUntil) : undefined,
         timeframe: (record.timeframe as Timeframe | undefined) ?? Timeframe.ONE_HOUR,
+        nextCandleTime: record.nextCandleTime ? new Date(record.nextCandleTime) : undefined,
         rsi: record.rsi,
+        currentRsi: record.currentRsi,
+        macdValue: record.macdValue,
+        macdSignal: record.macdSignal,
         profitLoss: record.profitLoss,
         profitLossPercentage: record.profitLossPercentage,
         isGold: record.isGold,
         isScalping: record.isScalping,
         isServer: true,
+        // Analysis sections: the record already carries the watcher's
+        // own values — carry them through so the card renders the same
+        // Market Trend / Market Analysis / Liquidation Zones / Next
+        // Candle Prediction / Multi-Timeframe sections as a
+        // browser-generated signal. Without these the displays return
+        // null and the SERVER card shows none of them.
+        marketTrend: record.marketTrend,
+        riskScore: record.riskScore,
+        marketAnalysis: record.marketAnalysis,
+        liquidityZones: record.liquidityZones,
+        isCounterTrend: record.isCounterTrend,
+        marketCondition: (record.marketCondition as MarketCondition | undefined) ?? undefined,
+        newsImpactScore: record.newsImpactScore,
+        technicalAlignment: (record.technicalAlignment as TechnicalAlignment | undefined) ?? undefined,
+        rationalePoints: record.rationalePoints,
+        volumeVsAverage: record.volumeVsAverage,
+        sentimentScore: record.sentimentScore,
+        mlPrediction: record.mlPrediction,
+        detectedPatterns: record.detectedPatterns?.map(p => ({
+            ...p,
+            detectedAt: p.detectedAt ? new Date(p.detectedAt) : new Date(record.issuedAt),
+        })),
+        timeframeAlignment: record.timeframeAlignment,
+        nextCandlePrediction: record.nextCandlePrediction,
+        predictionConsensus: record.predictionConsensus,
     };
 }
 

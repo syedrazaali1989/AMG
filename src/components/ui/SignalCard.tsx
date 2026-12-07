@@ -258,15 +258,19 @@ export function SignalCard({ signal, onClick, showChart = false }: SignalCardPro
                         <div className="absolute left-[30%] top-0 bottom-0 w-px bg-white/50" />
                         <div className="absolute left-[70%] top-0 bottom-0 w-px bg-white/50" />
                     </div>
-                    <div className="relative h-3 -mt-3">
+                    {/* Solid filled marker (not a white ring): the old
+                        8px white-bordered pill read as the digit "0" at
+                        phone scale even though it sat at the right RSI
+                        position. */}
+                    <div className="relative h-4 -mt-3.5">
                         <motion.div
                             initial={{ left: `${signal.rsi}%` }}
                             animate={{ left: `${signal.currentRsi || signal.rsi}%` }}
                             transition={{ duration: 1, ease: 'easeOut' }}
-                            className="absolute top-0 bottom-0 -ml-1"
+                            className="absolute top-1/2 -translate-y-1/2 -ml-2"
                         >
                             <div className={cn(
-                                "w-2 h-full rounded-full border-2 border-white shadow-lg",
+                                "w-4 h-4 rounded-full shadow-lg ring-1 ring-black/40",
                                 (signal.currentRsi || signal.rsi) < 30 ? 'bg-green-500' :
                                     (signal.currentRsi || signal.rsi) > 70 ? 'bg-red-500' : 'bg-blue-500'
                             )} />
