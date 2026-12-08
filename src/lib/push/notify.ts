@@ -411,7 +411,11 @@ export async function checkAndNotify(): Promise<CheckSummary> {
                 try {
                     await webpush.sendNotification(
                         { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
-                        payload
+                        payload,
+                        // Bounded: a stalled push-service connection must
+                        // not hang the watch tick. A timeout lands in the
+                        // transient-failure path below (subscription kept).
+                        { timeout: 10000 }
                     );
                     sent++;
                 } catch (error) {
