@@ -58,7 +58,9 @@ export class BinanceAPI {
      */
     static async getCurrentPrice(symbol: string): Promise<number> {
         try {
-            const response = await fetch(`${this.BASE_URL}/ticker/price?symbol=${symbol}`);
+            const response = await fetch(`${this.BASE_URL}/ticker/price?symbol=${symbol}`, {
+                signal: AbortSignal.timeout(10000)
+            });
 
             if (!response.ok) {
                 throw new Error(`Binance API error: ${response.status}`);
@@ -77,7 +79,9 @@ export class BinanceAPI {
      */
     static async getMultiplePrices(symbols: string[]): Promise<Map<string, number>> {
         try {
-            const response = await fetch(`${this.BASE_URL}/ticker/price`);
+            const response = await fetch(`${this.BASE_URL}/ticker/price`, {
+                signal: AbortSignal.timeout(10000)
+            });
 
             if (!response.ok) {
                 throw new Error(`Binance API error: ${response.status}`);
@@ -105,7 +109,9 @@ export class BinanceAPI {
      */
     static async get24hTicker(symbol: string): Promise<BinanceTicker24h> {
         try {
-            const response = await fetch(`${this.BASE_URL}/ticker/24hr?symbol=${symbol}`);
+            const response = await fetch(`${this.BASE_URL}/ticker/24hr?symbol=${symbol}`, {
+                signal: AbortSignal.timeout(10000)
+            });
 
             if (!response.ok) {
                 throw new Error(`Binance API error: ${response.status}`);
@@ -206,7 +212,9 @@ export class BinanceAPI {
      * money-rotation computation, which needs the whole universe).
      */
     static async getAll24hTickers(): Promise<BinanceTicker24h[]> {
-        const response = await fetch(`${this.BASE_URL}/ticker/24hr`);
+        const response = await fetch(`${this.BASE_URL}/ticker/24hr`, {
+            signal: AbortSignal.timeout(10000)
+        });
         if (!response.ok) {
             throw new Error(`Binance API error: ${response.status}`);
         }
@@ -423,7 +431,13 @@ export class BinanceAPI {
      */
     static async getFundingRates(): Promise<Map<string, number>> {
         try {
-            const response = await fetch(`${this.FUTURES_BASE_URL}/premiumIndex`);
+            const response = await fetch(`${this.FUTURES_BASE_URL}/premiumIndex`, {
+                // Bounded: this host geo-blocks Vercel IPs; if the
+                // connection stalls instead of 451ing fast, an
+                // unbounded await here hangs the whole watch tick.
+                // Failure is already neutral (empty map).
+                signal: AbortSignal.timeout(5000)
+            });
             if (!response.ok) {
                 throw new Error(`Binance futures API error: ${response.status}`);
             }
@@ -452,7 +466,8 @@ export class BinanceAPI {
         try {
             const symbol = this.pairToBinanceSymbol(pair);
             const response = await fetch(
-                `${this.FUTURES_BASE_URL}/premiumIndex?symbol=${symbol}`
+                `${this.FUTURES_BASE_URL}/premiumIndex?symbol=${symbol}`,
+                { signal: AbortSignal.timeout(5000) }
             );
             if (!response.ok) {
                 throw new Error(`Binance futures API error: ${response.status}`);

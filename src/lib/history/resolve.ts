@@ -80,11 +80,18 @@ export async function defaultKlineFetcher(symbol: string, interval: '1h' | '5m' 
         return await fetchOnce();
     } catch (error) {
         // One bounded retry for transient rate-limit / server errors
-        // (Binance 418/429/5xx). A 451 (geo-block) or a bad symbol is
-        // permanent and is not retried.
+        // (Binance 429/5xx). A 418 is an IP ban that lasts minutes:
+        // sleeping and retrying inside the tick cannot succeed, and
+        // with a dozen active symbols the 10s sleeps stacked
+        // sequentially past 60-120s, hanging the whole watch tick
+        // (observed 2026-12-08: 7.6s -> 35.9s -> 41.0s across three
+        // consecutive calls as the ban built up). A 451 (geo-block)
+        // or a bad symbol is permanent and is not retried either.
+        // Signals whose klines cannot be fetched stay active and
+        // resolve on a later tick - never faked.
         const msg = error instanceof Error ? error.message : String(error);
-        if (!/418|429|500|502|503/.test(msg)) throw error;
-        await new Promise(r => setTimeout(r, 10000));
+        if (!/429|500|502|503/.test(msg)) throw error;
+        await new Promise(r => setTimeout(r, 1000));
         return fetchOnce();
     }
 }
@@ -235,14 +242,21 @@ export async function resolveActiveSignals(
 
     const nowMs = Date.now();
 
-    for (const { symbol, interval, records } of bySymbolInterval.values()) {
+    // Groups are independent (one fetch per symbol, per-record Redis
+    // writes), so resolve them concurrently: sequentially, a slow or
+    // rate-limited Binance stacked one fetch wait per symbol and the
+    // watch tick hung past 60-120s (observed 2026-12-08). Concurrently
+    // the phase is bounded by the slowest single fetch. Summary
+    // counters are only mutated synchronously between awaits, so
+    // concurrent groups cannot lose an increment.
+    await Promise.all([...bySymbolInterval.values()].map(async ({ symbol, interval, records }) => {
         let klines: Kline[];
         try {
             klines = await fetcher(symbol, interval);
         } catch {
             summary.errors.push(symbol);
             summary.stillActive += records.length;
-            continue;
+            return;
         }
 
         const candleMs = interval === '5m' ? FIVE_MIN_MS : ONE_HOUR_MS;
@@ -283,7 +297,7 @@ export async function resolveActiveSignals(
             else if (res.outcome === 'LOSS') summary.losses++;
             else summary.expired++;
         }
-    }
+    }));
 
     return summary;
 }

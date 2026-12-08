@@ -102,20 +102,20 @@ export async function generateGoldSignals(cache?: TickKlineCache): Promise<GoldS
     // "completed days + current close" convention). A context fetch
     // that fails leaves the field undefined and that filter does not
     // block - context failure never invents data.
-    let closes4h: number[] | undefined;
-    try {
-        closes4h = await BinanceAPI.get4hCloses(GOLD_DATA_PAIR, 250, cache);
-    } catch {
-        console.warn('Gold 4H closes unavailable (MTF filter neutral)');
-    }
-
-    let dailyCloses: number[] | undefined;
-    try {
-        const daily = await BinanceAPI.getCandles(GOLD_DATA_PAIR, '1d', 250, cache);
-        dailyCloses = daily.map(c => c.close);
-    } catch {
-        console.warn('Gold daily closes unavailable (daily-regime filter neutral)');
-    }
+    // The two context fetches are independent; run them concurrently
+    // so a slow Binance cannot stack two waits in the watch tick.
+    const [closes4h, dailyCloses] = await Promise.all([
+        BinanceAPI.get4hCloses(GOLD_DATA_PAIR, 250, cache).catch(() => {
+            console.warn('Gold 4H closes unavailable (MTF filter neutral)');
+            return undefined;
+        }),
+        BinanceAPI.getCandles(GOLD_DATA_PAIR, '1d', 250, cache)
+            .then(daily => daily.map(c => c.close))
+            .catch(() => {
+                console.warn('Gold daily closes unavailable (daily-regime filter neutral)');
+                return undefined;
+            })
+    ]);
 
     const marketData: MarketData = {
         pair: GOLD_DATA_PAIR,
