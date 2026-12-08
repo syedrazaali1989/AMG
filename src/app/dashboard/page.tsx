@@ -20,7 +20,7 @@ export default function DashboardPage() {
     const [signals, setSignals] = useState<Signal[]>([]);
     const [dataUnavailable, setDataUnavailable] = useState(false);
     const [loadingProgress, setLoadingProgress] = useState(0); // 0-100
-    const [loadingStatus, setLoadingStatus] = useState('Signals load ho rahe hain…'); // Status message
+    const [loadingStatus, setLoadingStatus] = useState('Loading signals…'); // Status message
     // Crypto/Futures are FIXED — the site is crypto-only, futures-only,
     // so there is no market/type selector on this page at all (removed
     // on owner order 2026-12-07) and generation starts on page load.
@@ -273,7 +273,7 @@ const stats = SignalGenerator.calculateAccuracy(displaySignals);
 const isInitialLoading = !clientReady || serverStandard.loading;
 useEffect(() => {
     if (!isInitialLoading) return;
-    setLoadingStatus('Signals load ho rahe hain…');
+    setLoadingStatus('Loading signals…');
     const id = setInterval(() => setLoadingProgress(p => Math.min(90, p + 8)), 250);
     return () => clearInterval(id);
 }, [isInitialLoading]);
@@ -338,17 +338,17 @@ return (
             ) : displaySignals.length === 0 ? (
                 <div className="glass rounded-lg p-12 text-center">
                     <div className="space-y-4">
-                        <div className="text-2xl font-bold text-gradient">Abhi koi active signal nahi hai</div>
+                        <div className="text-2xl font-bold text-gradient">No active signals right now</div>
                         <div className="text-muted-foreground">
-                            Naya signal aate hi yahan dikhe ga — page khula rehne dein, signals khud aa jayen ge.
+                            New signals will appear here as soon as they arrive — keep the page open and they will show up on their own.
                         </div>
                         {serverStandard.error ? (
                             <div className="text-sm text-danger">
-                                Server se signals load nahi ho sake — dobara check ho raha hai.
+                                Signals could not be loaded from the server — retrying.
                             </div>
                         ) : serverStandard.lastUpdated ? (
                             <div className="text-sm text-muted-foreground">
-                                Aakhri check: {serverStandard.lastUpdated.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                                Last checked: {serverStandard.lastUpdated.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
                             </div>
                         ) : null}
                     </div>

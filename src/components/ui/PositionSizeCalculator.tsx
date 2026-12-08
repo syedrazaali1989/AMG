@@ -141,7 +141,7 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
         <div className="mb-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
             <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold">Trade Size Calculator</span>
-                <span className="text-[10px] text-muted-foreground">Signal se auto-fill</span>
+                <span className="text-[10px] text-muted-foreground">Auto-filled from signal</span>
             </div>
 
             {/* Inputs */}
@@ -195,10 +195,10 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
             {valid ? (
                 calc.slWrongSide ? (
                     <div className="rounded-lg p-2 text-center text-xs font-bold mb-2 bg-danger/20 text-danger">
-                        SL ghalat taraf hai — {calc.isShort ? 'SHORT' : 'LONG'} ka SL entry se{' '}
-                        {calc.isShort ? 'upar' : 'neeche'} hona chahiye tha (entry{' '}
-                        {formatPrice(calc.entry, 5)}, SL {formatPrice(calc.sl, 5)}). Is signal
-                        ka size nahi nikala ja sakta.
+                        SL is on the wrong side — a {calc.isShort ? 'SHORT' : 'LONG'} SL should be{' '}
+                        {calc.isShort ? 'above' : 'below'} the entry (entry{' '}
+                        {formatPrice(calc.entry, 5)}, SL {formatPrice(calc.sl, 5)}). Position size
+                        cannot be calculated for this signal.
                     </div>
                 ) : (
                 <>
@@ -210,8 +210,8 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
                         )}
                     >
                         {calc.isSafe
-                            ? `SAFE — Liquidation SL se door hai (${formatPrice(calc.liq, 5)})`
-                            : `KHATRA — Liquidation SL se pehle aa jayegi (${formatPrice(calc.liq, 5)})`}
+                            ? `SAFE — Liquidation is beyond the SL (${formatPrice(calc.liq, 5)})`
+                            : `RISKY — Liquidation comes before the SL (${formatPrice(calc.liq, 5)})`}
                     </div>
 
                     {/* Results */}
@@ -235,14 +235,14 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
                             <div className="font-bold">{fmtUsd(calc.margin)}</div>
                         </div>
                         <div className="glass-dark rounded-lg p-2">
-                            <div className="text-muted-foreground">Liquidation (andaza)</div>
+                            <div className="text-muted-foreground">Liquidation (estimate)</div>
                             <div className="font-bold">{formatPrice(calc.liq, 5)}</div>
                         </div>
                         <div className="glass-dark rounded-lg p-2">
                             <div className="text-muted-foreground">Safe max leverage</div>
                             <div className="font-bold">
                                 {calc.maxLev > 0 && isFinite(calc.maxLev)
-                                    ? `${Math.floor(calc.maxLev)}x tak`
+                                    ? `up to ${Math.floor(calc.maxLev)}x`
                                     : '—'}
                             </div>
                         </div>
@@ -269,15 +269,15 @@ export function PositionSizeCalculator({ signal }: { signal: Signal }) {
                     </div>
 
                     <div className="text-[10px] text-muted-foreground mt-2">
-                        Risk: {calc.riskPct.toFixed(1)}% of account. Liquidation andaza hai — exact value
-                        exchange ke maintenance margin par depend karti hai. Ye sirf hisaab hai, order nahi
-                        lagata.
+                        Risk: {calc.riskPct.toFixed(1)}% of account. Liquidation is an estimate — the exact
+                        value depends on the exchange's maintenance margin. This is only a calculation, it
+                        does not place an order.
                     </div>
                 </>
                 )
             ) : (
                 <div className="text-[11px] text-muted-foreground">
-                    Account aur risk daalein — phir size, margin aur liquidation yahan aa jayega.
+                    Enter your account and risk — then size, margin and liquidation will show here.
                 </div>
             )}
         </div>
