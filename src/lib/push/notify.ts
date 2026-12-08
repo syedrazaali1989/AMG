@@ -15,7 +15,7 @@ import {
     removeSubscription
 } from './store';
 import { resolveHistory, recordStandardSignals, recordGoldSignals, type HistorySyncSummary } from '@/lib/history/sync';
-import { countActive, getHistoryRedis } from '@/lib/history/store';
+import { countActive, getHistoryRedis, listActive } from '@/lib/history/store';
 import type { ResolveSummary } from '@/lib/history/resolve';
 
 /**
@@ -36,8 +36,8 @@ import type { ResolveSummary } from '@/lib/history/resolve';
  *   standard:    engine + pair + side + last closed 1H bar open time
  *                (the generator stamps wall-clock ids, so the bar the
  *                decision ran on is the honest "issued at" anchor)
- *   scalping-v2: engine + pair + side + entry-bar time embedded in the
- *                engine's own deterministic signal id
+ *   scalping-v2: engine + pair + side + FIRST-SEEN bar (TTL = the 4h
+ *                expiry; the raw id embeds the current entry-bar time)
  *   gold:        engine + pair + side + signal-bar time embedded in
  *                the engine's own deterministic signal id
  *   onchain:     engine + pair + side + FIRST-SEEN 1H bar (same
@@ -45,6 +45,15 @@ import type { ResolveSummary } from '@/lib/history/resolve';
  *                standard core verbatim, so it is dropped when the
  *                Standard engine already covers the same pair + side +
  *                bar in the same pass — it never double-notifies.
+ *
+ * Duplicate guard (2026-12-09): standard/gold setups re-fire on every
+ * 1H bar with a fresh per-bar id, so the notified-set diff alone sent
+ * a new push for the SAME trade on later bars (history deduped it via
+ * recordActive, push did not). A candidate whose engine + pair + side
+ * already has an ACTIVE history record before this tick's recording
+ * is the same trade and is never pushed again; only a candidate that
+ * gets newly recorded (or, for scalping-v2 which has no history
+ * record, first seen within its expiry window) notifies.
  *
  * Notified ids are kept for 72h, then pruned. Ids are recorded even
  * when there are zero subscriptions, so a visitor who enables
@@ -59,6 +68,14 @@ const OPPORTUNISTIC_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes
 const FIRSTSEEN_PREFIX = 'push:firstseen:';
 /** First-seen TTLs match the signal expiry of each engine. */
 const ONCHAIN_FIRSTSEEN_TTL_SEC = 24 * 60 * 60; // 24h — matches the on-chain signal expiry (owner decision 2026-12-07)
+const V2_FIRSTSEEN_TTL_SEC = 4 * 60 * 60; // 4h — matches SCALPING_V2_EXPIRY_MS
+/** Signal expiry per engine, for the notified-prefix duplicate guard. */
+const ENGINE_EXPIRY_MS: Record<string, number> = {
+    standard: 24 * 60 * 60 * 1000,
+    'scalping-v2': V2_FIRSTSEEN_TTL_SEC * 1000,
+    gold: 72 * 60 * 60 * 1000,
+    onchain: ONCHAIN_FIRSTSEEN_TTL_SEC * 1000
+};
 
 /** Human-readable engine label for notification titles, e.g. "Standard Signal: BTC/USDT SHORT". */
 const ENGINE_LABELS: Record<string, string> = {
@@ -89,12 +106,13 @@ export interface PushCandidate {
     signal?: Signal;
     anchorMs?: number;
     /**
-     * Engines whose setups re-fire every bar (on-chain 1H)
-     * set this to the first-seen TTL in seconds. checkAndNotify()
-     * rewrites such a candidate's id to its FIRST-SEEN bar before the
-     * notified-set diff, so a persistent setup notifies exactly once
-     * per expiry window. Engines without it keep per-bar ids (their
-     * existing behaviour, unchanged).
+     * Engines whose setups re-fire every bar and have no history
+     * record to dedupe against (on-chain 1H, scalping-v2) set this to
+     * the first-seen TTL in seconds. checkAndNotify() rewrites such a
+     * candidate's id to its FIRST-SEEN bar before the notified-set
+     * diff, so a persistent setup notifies exactly once per expiry
+     * window. Standard/gold keep per-bar ids and are deduped against
+     * the active history records instead (see checkAndNotify).
      */
     firstSeenTtlSec?: number;
 }
@@ -214,7 +232,13 @@ export async function collectCurrentCandidates(): Promise<PushCandidate[]> {
     }
     if (v2.status === 'fulfilled') {
         for (const signal of v2.value.signals) {
-            candidates.push(toCandidate('scalping-v2', '/scalping-v2', signal, anchorFromEngineId(signal)));
+            const anchorIso = anchorFromEngineId(signal);
+            const anchorMs = /^\d{4}-\d{2}-\d{2}T/.test(anchorIso) ? Date.parse(anchorIso) : undefined;
+            const candidate = toCandidate('scalping-v2', '/scalping-v2', signal, anchorIso, anchorMs);
+            // V2 has no history record, so dedupe re-fires of the same
+            // setup via the first-seen anchor (4h = its expiry).
+            candidate.firstSeenTtlSec = V2_FIRSTSEEN_TTL_SEC;
+            candidates.push(candidate);
         }
     }
     if (gold.status === 'fulfilled') {
@@ -322,10 +346,32 @@ export async function checkAndNotify(): Promise<CheckSummary> {
     const candidates = await collectCurrentCandidates();
     const now = Date.now();
 
-    // Map on-chain candidates to their first-seen bar, so a
-    // persistent setup notifies once per expiry window (see
-    // resolveFirstSeenAnchors). Standard / v2 / gold ids are untouched.
+    // Map on-chain / scalping-v2 candidates to their first-seen bar,
+    // so a persistent setup notifies once per expiry window (see
+    // resolveFirstSeenAnchors). Standard / gold ids are untouched;
+    // they are deduped against active history records below.
     await resolveFirstSeenAnchors(redis, candidates);
+
+    // Duplicate guard: snapshot the ACTIVE history records BEFORE this
+    // tick records anything. A standard/gold/on-chain candidate whose
+    // engine + pair + side is already active is a re-fire of the same
+    // trade on a later bar (recordActive below will dedupe it the same
+    // way) and must not push again. A candidate with no active record
+    // is genuinely new — it gets recorded below and notifies once.
+    // If the history load fails, fall back to the notified-prefix
+    // guard at the fresh-filter stage instead of pushing duplicates.
+    let activeIssuedAt: Map<string, number> | null = null;
+    try {
+        const hRedis = getHistoryRedis();
+        if (hRedis) {
+            const actives = await listActive(hRedis);
+            activeIssuedAt = new Map(
+                actives.map(r => [`${r.engine}:${r.pair}:${r.direction}`, Date.parse(r.issuedAt)])
+            );
+        }
+    } catch {
+        activeIssuedAt = null;
+    }
 
     let recorded = 0;
     try {
@@ -390,7 +436,65 @@ export async function checkAndNotify(): Promise<CheckSummary> {
     const knownRaw = await redis.zrange(NOTIFIED_KEY, 0, -1);
     const known = new Set((knownRaw as unknown[]).map(String));
 
-    const fresh = candidates.filter(c => !known.has(c.id));
+    // Latest notified anchor per engine:pair:side prefix, for the
+    // duplicate guard on engines without a history record
+    // (scalping-v2; on-chain if its first-seen key was lost) and as
+    // the fallback for standard/gold when the history load failed.
+    // This also covers setups that were already active before this
+    // guard shipped: their original notified id is in the set, so a
+    // later-bar re-fire is suppressed instead of pushing once more.
+    const knownAnchorByPrefix = new Map<string, number>();
+    for (const id of known) {
+        const parts = id.split(':');
+        if (parts.length < 4) continue;
+        const anchorMs = Date.parse(parts.slice(3).join(':'));
+        if (!Number.isFinite(anchorMs)) continue;
+        const prefix = parts.slice(0, 3).join(':');
+        if (anchorMs > (knownAnchorByPrefix.get(prefix) ?? 0)) {
+            knownAnchorByPrefix.set(prefix, anchorMs);
+        }
+    }
+
+    const fresh = candidates.filter(c => {
+        if (known.has(c.id)) return false;
+        const parts = c.id.split(':');
+        const engine = parts[0];
+        const prefix = parts.slice(0, 3).join(':');
+        // Already-active trade re-firing on a later bar: same setup,
+        // already notified when it was first recorded. Never re-push.
+        // The record must be at least one bar older than this
+        // candidate: a record created for THIS bar (e.g. the gold /
+        // on-chain route recorded it minutes before this tick) has
+        // not been pushed yet, so it must still notify once — the
+        // notified-set diff above stops any same-bar repeat.
+        if (activeIssuedAt !== null) {
+            const issuedAtMs = activeIssuedAt.get(prefix);
+            const candidateAnchorMs = c.anchorMs ?? Date.parse(parts.slice(3).join(':'));
+            if (
+                issuedAtMs !== undefined &&
+                Number.isFinite(issuedAtMs) &&
+                Number.isFinite(candidateAnchorMs) &&
+                issuedAtMs <= candidateAnchorMs - 60 * 60 * 1000
+            ) {
+                return false;
+            }
+        }
+        // Engines with no history record (scalping-v2, on-chain), or
+        // standard/gold when history could not be loaded: if this
+        // engine + pair + side was already notified within its expiry
+        // window, this is the same setup re-firing, not a new trade.
+        // (Standard/gold with history loaded skip this: no active
+        // record there means the previous trade resolved, so a
+        // re-issue is genuinely new and must notify.)
+        if (engine === 'scalping-v2' || engine === 'onchain' || activeIssuedAt === null) {
+            const knownAnchor = knownAnchorByPrefix.get(prefix);
+            const expiryMs = ENGINE_EXPIRY_MS[engine];
+            if (knownAnchor !== undefined && expiryMs !== undefined && now - knownAnchor < expiryMs) {
+                return false;
+            }
+        }
+        return true;
+    });
     let sent = 0;
     let removedSubscriptions = 0;
 
