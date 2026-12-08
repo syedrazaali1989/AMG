@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { createChart, ColorType, IChartApi, ISeriesApi } from 'lightweight-charts';
+import { formatPrice } from '@/lib/utils';
 
 interface PriceChartProps {
     data: { time: number; open: number; high: number; low: number; close: number }[];
@@ -33,6 +34,11 @@ export function PriceChart({ data, colors, height = 300 }: PriceChartProps) {
             layout: {
                 background: { type: ColorType.Solid, color: 'transparent' },
                 textColor: colors?.textColor || '#9ca3af',
+            },
+            // Same precision fix as SignalChart: the library default is 2
+            // decimals, which rounds every sub-$1 level to "0.05".
+            localization: {
+                priceFormatter: (price: number) => formatPrice(price)
             },
             grid: {
                 vertLines: { color: 'rgba(42, 46, 57, 0.1)' },
