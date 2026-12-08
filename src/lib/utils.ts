@@ -5,9 +5,14 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function formatPrice(price: number, maxDecimals: number = 2): string {
-    // For very small prices (< $1), show more decimals
+    // For very small prices (< $1), always show at least 4 decimals: a
+    // 2-decimal cap rounds 0.0482, 0.0475 and 0.0463 all to "0.05", so
+    // chart Entry/SL/TP levels become indistinguishable. Prices below
+    // $0.01 get enough decimals to keep 4 significant figures (max 10).
     if (price < 1) {
-        return price.toFixed(Math.min(4, maxDecimals));
+        if (price <= 0) return '0.00';
+        const decimals = price >= 0.01 ? 4 : Math.min(10, 3 - Math.floor(Math.log10(price)));
+        return price.toFixed(decimals);
     }
     // For small prices ($1-$100), show 2-3 decimals
     else if (price < 100) {
