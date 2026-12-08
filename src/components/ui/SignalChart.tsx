@@ -108,6 +108,12 @@ export function SignalChart({ signal, height = 260 }: SignalChartProps) {
                 background: { type: ColorType.Solid, color: 'transparent' },
                 textColor: '#9ca3af'
             },
+            // Right-axis ticks and price-line axis labels must use the same
+            // precision as the level titles: the library default is 2
+            // decimals, which rounds every sub-$1 level to "0.05".
+            localization: {
+                priceFormatter: (price: number) => formatPrice(price)
+            },
             grid: {
                 vertLines: { color: 'rgba(42, 46, 57, 0.1)' },
                 horzLines: { color: 'rgba(42, 46, 57, 0.1)' }
