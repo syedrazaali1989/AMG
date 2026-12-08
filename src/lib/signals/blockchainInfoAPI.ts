@@ -56,7 +56,9 @@ export class BlockchainInfoAPI {
      * must surface a "live data unavailable" state instead.
      */
     static async getBTCPrice(): Promise<number> {
-        const response = await fetch(this.BTC_PRICE_URL);
+        const response = await fetch(this.BTC_PRICE_URL, {
+            signal: AbortSignal.timeout(10000)
+        });
         if (!response.ok) {
             throw new Error(`Blockchain.info ticker failed: HTTP ${response.status}`);
         }
@@ -93,7 +95,8 @@ export class BlockchainInfoAPI {
 
         // Locate the latest confirmed block
         const latestResponse = await fetch(`${this.BASE_URL}/latestblock?format=json`, {
-            headers: { 'Accept': 'application/json' }
+            headers: { 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(10000)
         });
         if (!latestResponse.ok) {
             throw new Error(`Blockchain.info latestblock failed: HTTP ${latestResponse.status}`);
@@ -107,7 +110,10 @@ export class BlockchainInfoAPI {
 
         while (blockHash && blocksScanned < 2 && (blocksScanned === 0 || largeTransactions.length < 10)) {
             const blockResponse = await fetch(`${this.BASE_URL}/rawblock/${blockHash}?format=json`, {
-                headers: { 'Accept': 'application/json' }
+                headers: { 'Accept': 'application/json' },
+                // rawblock payloads are large; still bounded so a
+                // stalled response cannot hang the watch tick.
+                signal: AbortSignal.timeout(10000)
             });
             if (!blockResponse.ok) {
                 throw new Error(`Blockchain.info rawblock failed: HTTP ${blockResponse.status}`);
