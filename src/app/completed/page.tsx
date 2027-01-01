@@ -232,7 +232,16 @@ export default function CompletedSignalsPage() {
     // profitable signal shows 100.0%, not 0.0%). Rates use proper
     // 1-decimal rounding, never truncation.
     const profitableSignals = displaySignals.filter(s => (s.profitLossPercentage || 0) > 0);
-    const totalProfit = displaySignals.reduce((sum, s) => sum + (s.profitLossPercentage || 0), 0);
+    // Total Profit excludes the Expired bucket (owner rule, 2027-01-01):
+    // a signal that expired with no TP hit has nothing to do with the
+    // total. Only TP1/TP2/TP3-hit signals and SL losses count toward it.
+    // Total Completed, Profitable and Win Rate still include Expired —
+    // only this sum changes. On the Expired tab itself every signal is
+    // excluded, so Total Profit reads 0.00% there.
+    const totalProfit = displaySignals.reduce(
+        (sum, s) => classifyOutcome(s) === 'expired' ? sum : sum + (s.profitLossPercentage || 0),
+        0
+    );
     const avgProfit = displaySignals.length > 0 ? totalProfit / displaySignals.length : 0;
     const winRate = displaySignals.length > 0 ? (profitableSignals.length / displaySignals.length) * 100 : 0;
 
@@ -276,7 +285,7 @@ export default function CompletedSignalsPage() {
                             <TrendingUp className="w-4 h-4 text-primary" />
                             <span className="text-sm text-muted-foreground">Total Profit</span>
                         </div>
-                        <div className={`text-2xl font-bold ${totalProfit > 0 ? 'text-success' : 'text-danger'}`}>
+                        <div className={`text-2xl font-bold ${totalProfit >= 0 ? 'text-success' : 'text-danger'}`}>
                             {totalProfit > 0 ? '+' : ''}{totalProfit.toFixed(2)}%
                         </div>
                     </motion.div>
